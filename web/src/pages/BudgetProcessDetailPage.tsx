@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -18,7 +18,7 @@ import {
   Select,
   Stack,
   Step,
-  StepLabel,
+  StepButton,
   Stepper,
   Table,
   TableBody,
@@ -32,6 +32,7 @@ import {
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
 import ArrowBackOutlinedIcon from '@mui/icons-material/ArrowBackOutlined';
+import ArrowForwardOutlinedIcon from '@mui/icons-material/ArrowForwardOutlined';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
@@ -40,10 +41,12 @@ import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlineOutlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import type {
   EventProcessStage,
   IEvent,
   IEventDelivery,
+  IPackage,
   IProposal,
   ProposalStatus,
 } from '../types';
@@ -52,14 +55,17 @@ type DepositMethod = 'Transferencia' | 'Efectivo' | 'Tarjeta' | 'MercadoPago';
 
 const EVENT_TYPES: string[] = [
   'Boda / Casamiento',
+  'Quinceañera / 15 Años',
   'Quinceañera (15 Años)',
   'Sesión Pre-Boda / Pareja',
+  'Sesión de Retratos / Editorial',
   'Retrato / Book Personal',
   'Maternidad & Familia',
+  'Fotografía de Producto / Marca',
   'Evento Corporativo / Producto',
 ];
 
-const BUDGET_RANGES: string[] = [
+const DEFAULT_BUDGET_RANGES: string[] = [
   'Pack Esencial ($150.000 - $280.000 ARS)',
   'Pack Experiencia ($280.000 - $450.000 ARS)',
   'Pack Signature Completo (+$450.000 ARS)',
@@ -76,6 +82,7 @@ const formatCurrency = (amount: number): string =>
 interface BudgetProcessDetailPageProps {
   proposals: IProposal[];
   events: IEvent[];
+  packages?: IPackage[];
   onUpdateProposal: (proposalId: string, changes: Partial<IProposal>) => void;
   onRemoveProposal: (proposalId: string) => void;
   onAdvanceToEvent: (
@@ -105,6 +112,7 @@ const BudgetProcessDetailContent = ({
   proposalId,
   proposals,
   events,
+  packages = [],
   onUpdateProposal,
   onRemoveProposal,
   onAdvanceToEvent,
@@ -124,7 +132,17 @@ const BudgetProcessDetailContent = ({
       evt.budgetId === proposalId
   );
 
-  // Estado local para edición del presupuesto
+  // Paso inicial según el avance real del presupuesto/evento
+  const initialStep = !linkedEvent
+    ? 0
+    : linkedEvent.stage === 'En Etapa de Entrega' ||
+        linkedEvent.stage === 'Finalizado'
+      ? 2
+      : 1;
+
+  const [currentStep, setCurrentStep] = useState<number>(initialStep);
+
+  // Estado local para edición del presupuesto (Paso 1)
   const [clientName, setClientName] = useState<string>(
     proposal?.clientName || ''
   );
@@ -142,14 +160,14 @@ const BudgetProcessDetailContent = ({
   );
   const [location, setLocation] = useState<string>(proposal?.location || '');
   const [estimatedBudget, setEstimatedBudget] = useState<string>(
-    proposal?.estimatedBudget || BUDGET_RANGES[0]
+    proposal?.estimatedBudget || DEFAULT_BUDGET_RANGES[0]
   );
   const [status, setStatus] = useState<ProposalStatus>(
     proposal?.status || 'Pendiente'
   );
   const [message, setMessage] = useState<string>(proposal?.message || '');
 
-  // Estado para avanzar a evento y gestionar paquetes/depósitos
+  // Estado para avanzar a evento y gestionar paquetes/depósitos (Paso 2)
   const [initialDepositInput, setInitialDepositInput] = useState<string>('');
   const [newItemConcept, setNewItemConcept] = useState<string>('');
   const [newItemPrice, setNewItemPrice] = useState<string>('');
@@ -164,9 +182,27 @@ const BudgetProcessDetailContent = ({
     message: string;
   } | null>(null);
 
+  const eventTypeOptions = useMemo(() => {
+    const set = new Set<string>(EVENT_TYPES);
+    if (eventType) set.add(eventType);
+    return Array.from(set);
+  }, [eventType]);
+
+  const packageOptions = useMemo(() => {
+    const set = new Set<string>();
+    if (estimatedBudget) set.add(estimatedBudget);
+    packages.forEach((pkg) => {
+      set.add(
+        `${pkg.name} ($${new Intl.NumberFormat('es-AR').format(pkg.basePrice)} ARS)`
+      );
+    });
+    DEFAULT_BUDGET_RANGES.forEach((r) => set.add(r));
+    return Array.from(set);
+  }, [packages, estimatedBudget]);
+
   if (!proposal) {
     return (
-      <Container maxWidth="md" sx={{ py: 8 }}>
+      <Container maxWidth={false} sx={{ py: 8 }}>
         <Paper
           elevation={0}
           sx={{
@@ -196,22 +232,13 @@ const BudgetProcessDetailContent = ({
     );
   }
 
-  // Determinar paso activo del Stepper (0: Presupuesto, 1: Evento y Paquetes, 2: Entrega)
-  const activeStep = !linkedEvent
-    ? 0
-    : linkedEvent.stage === 'En Etapa de Entrega' ||
-        linkedEvent.stage === 'Finalizado'
-      ? 2
-      : 1;
-
-  const handleSaveBudget = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const persistBudgetChanges = (): boolean => {
     if (!clientName.trim() || !clientEmail.trim()) {
       setFeedback({
         type: 'error',
         message: 'El nombre y el email del cliente son obligatorios.',
       });
-      return;
+      return false;
     }
 
     onUpdateProposal(proposal.proposalId, {
@@ -225,30 +252,71 @@ const BudgetProcessDetailContent = ({
       status,
       message: message.trim(),
     });
+    return true;
+  };
 
+  const handleSaveBudget = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!persistBudgetChanges()) return;
     setFeedback({
       type: 'success',
-      message: 'Datos del presupuesto actualizados correctamente.',
+      message: 'Datos del presupuesto guardados correctamente.',
+    });
+  };
+
+  const handleStep1Next = () => {
+    if (!persistBudgetChanges()) return;
+
+    if (!linkedEvent) {
+      const parsedInitial = Number(initialDepositInput) || 0;
+      const createdEvent = onAdvanceToEvent(proposal.proposalId, parsedInitial);
+      if (createdEvent) {
+        setStatus('Avanzado a Evento');
+        setInitialDepositInput('');
+        setCurrentStep(1);
+        setFeedback({
+          type: 'success',
+          message:
+            '¡Presupuesto confirmado! Ahora estás en el Paso 2 para gestionar el paquete y los pagos.',
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+
+    setFeedback(null);
+    setCurrentStep(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStep2Next = () => {
+    if (!linkedEvent) return;
+    if (
+      linkedEvent.stage === 'Evento Confirmado' ||
+      linkedEvent.stage === 'En Paquetes y Pagos'
+    ) {
+      onSetEventStage(linkedEvent.eventId, 'En Etapa de Entrega');
+    }
+    setFeedback({
+      type: 'info',
+      message: 'Avanzaste al Paso 3: Control de entrega de fotos, material y saldo.',
+    });
+    setCurrentStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleFinishProcess = () => {
+    if (!linkedEvent) return;
+    onSetEventStage(linkedEvent.eventId, 'Finalizado');
+    setFeedback({
+      type: 'success',
+      message: '¡Proceso de evento y entrega marcado como Finalizado!',
     });
   };
 
   const handleDeleteBudget = () => {
     onRemoveProposal(proposal.proposalId);
     navigate('/private/processes');
-  };
-
-  const handleAdvanceBudget = () => {
-    const parsedInitial = Number(initialDepositInput) || 0;
-    const createdEvent = onAdvanceToEvent(proposal.proposalId, parsedInitial);
-    if (createdEvent) {
-      setStatus('Avanzado a Evento');
-      setInitialDepositInput('');
-      setFeedback({
-        type: 'success',
-        message:
-          '¡Presupuesto confirmado! Se creó el proceso del evento con su paquete dinámico y etapa de entrega.',
-      });
-    }
   };
 
   const handleAddDynamicItem = () => {
@@ -268,7 +336,7 @@ const BudgetProcessDetailContent = ({
     setNewItemPrice('');
     setFeedback({
       type: 'success',
-      message: 'Ítem agregado dinámicamente al paquete del evento.',
+      message: 'Ítem agregado al paquete del evento.',
     });
   };
 
@@ -295,144 +363,178 @@ const BudgetProcessDetailContent = ({
     setDepositTargetItem('');
     setFeedback({
       type: 'success',
-      message:
-        'Depósito registrado. Se actualizaron los saldos del paquete y de la etapa de entrega.',
+      message: 'Depósito registrado y saldos actualizados.',
     });
   };
 
+  const handleSelectStep = (stepIndex: number) => {
+    if (stepIndex > 0 && !linkedEvent) {
+      setFeedback({
+        type: 'info',
+        message:
+          'Primero confirma el presupuesto en el Paso 1 para desbloquear el Paso 2 y el Paso 3.',
+      });
+      return;
+    }
+    setFeedback(null);
+    setCurrentStep(stepIndex);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const paymentPercentage =
+    linkedEvent && linkedEvent.totalPackageAmount > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (linkedEvent.totalPaidAmount / linkedEvent.totalPackageAmount) * 100
+          )
+        )
+      : 0;
+
   return (
-    <Box sx={{ pb: 10 }}>
-      {/* Encabezado Superior */}
-      <Box
-        sx={{
-          bgcolor: 'background.paper',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-          py: { xs: 4, md: 5 },
-          mb: 4,
-        }}
-      >
-        <Container maxWidth="lg">
-          <Stack
-            direction={{ xs: 'column', md: 'row' }}
-            spacing={2}
-            sx={{
-              justifyContent: 'space-between',
-              alignItems: { xs: 'flex-start', md: 'center' },
-              mb: 3,
-            }}
-          >
-            <Box>
-              <Button
-                size="small"
-                color="inherit"
-                startIcon={<ArrowBackOutlinedIcon />}
-                onClick={() => navigate('/private/processes')}
-                sx={{ mb: 1, px: 0 }}
-              >
-                Volver a Lista de Presupuestos
-              </Button>
-              <Stack
-                direction="row"
-                spacing={1.5}
-                sx={{ alignItems: 'center', flexWrap: 'wrap' }}
-              >
-                <Typography
-                  variant="h1"
-                  sx={{ fontSize: { xs: '2.2rem', md: '3rem' } }}
-                >
-                  Proceso: {proposal.clientName}
-                </Typography>
-                <Chip
-                  label={proposal.status}
-                  color={
-                    proposal.status === 'Avanzado a Evento' ||
-                    proposal.status === 'Aprobado'
-                      ? 'success'
-                      : proposal.status === 'En revisión'
-                        ? 'info'
-                        : 'warning'
-                  }
-                  sx={{ fontWeight: 700 }}
-                />
-              </Stack>
-              <Stack
-                direction="row"
-                spacing={2}
-                sx={{ mt: 1, flexWrap: 'wrap', color: 'text.secondary' }}
-              >
-                <Typography variant="body2">
-                  Evento: <strong>{proposal.eventType}</strong>
-                </Typography>
-                {proposal.eventDate && (
-                  <Typography variant="body2">
-                    Fecha: <strong>{proposal.eventDate}</strong>
-                  </Typography>
-                )}
-                {proposal.location && (
-                  <Typography variant="body2">
-                    Lugar: <strong>{proposal.location}</strong>
-                  </Typography>
-                )}
-              </Stack>
-            </Box>
-
+    <Box sx={{ pt: { xs: 3, md: 4 }, pb: 10 }}>
+      <Container maxWidth={false}>
+        {/* Cabecera compacta de navegación e identificación */}
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={1.5}
+          sx={{
+            justifyContent: 'space-between',
+            alignItems: { xs: 'flex-start', sm: 'center' },
+            mb: 2.5,
+          }}
+        >
+          <Box>
             <Button
-              variant="outlined"
-              color="error"
-              startIcon={<DeleteOutlineIcon />}
-              onClick={handleDeleteBudget}
+              size="small"
+              color="inherit"
+              startIcon={<ArrowBackOutlinedIcon />}
+              onClick={() => navigate('/private/processes')}
+              sx={{ px: 0, mb: 0.5 }}
             >
-              Eliminar Presupuesto
+              Volver a Presupuestos
             </Button>
-          </Stack>
-
-          {/* Stepper Visual del Proceso */}
-          <Paper
-            elevation={0}
-            sx={{
-              p: 2.5,
-              bgcolor: '#FFFFFF',
-              border: '1px solid #EAE4DC',
-              borderRadius: 2,
-            }}
-          >
-            <Stepper activeStep={activeStep} alternativeLabel>
-              <Step completed={Boolean(linkedEvent)}>
-                <StepLabel>
-                  <strong>Etapa 1: Presupuesto</strong>
-                  <Typography variant="caption" sx={{ display: 'block' }}>
-                    Cotización inicial, lugar y datos del cliente
-                  </Typography>
-                </StepLabel>
-              </Step>
-              <Step
-                completed={
-                  linkedEvent?.stage === 'En Etapa de Entrega' ||
-                  linkedEvent?.stage === 'Finalizado'
-                }
+            <Stack
+              direction="row"
+              spacing={1.25}
+              sx={{ alignItems: 'center', flexWrap: 'wrap' }}
+            >
+              <Typography
+                variant="h2"
+                sx={{ fontSize: { xs: '1.85rem', md: '2.35rem' }, lineHeight: 1.15 }}
               >
-                <StepLabel>
-                  <strong>Etapa 2: Posible Evento, Paquetes y Pagos</strong>
-                  <Typography variant="caption" sx={{ display: 'block' }}>
-                    Ítems dinámicos según el paquete y señas/depósitos
-                  </Typography>
-                </StepLabel>
-              </Step>
-              <Step completed={linkedEvent?.stage === 'Finalizado'}>
-                <StepLabel>
-                  <strong>Etapa 3: Etapa de Entrega</strong>
-                  <Typography variant="caption" sx={{ display: 'block' }}>
-                    Entrega de fotos editadas, álbumes y saldo final
-                  </Typography>
-                </StepLabel>
-              </Step>
-            </Stepper>
-          </Paper>
-        </Container>
-      </Box>
+                {proposal.clientName}
+              </Typography>
+              <Chip
+                label={linkedEvent ? linkedEvent.stage : proposal.status}
+                size="small"
+                color={
+                  linkedEvent?.stage === 'Finalizado' ||
+                  proposal.status === 'Avanzado a Evento' ||
+                  proposal.status === 'Aprobado'
+                    ? 'success'
+                    : proposal.status === 'En revisión'
+                      ? 'info'
+                      : 'warning'
+                }
+                sx={{ fontWeight: 700 }}
+              />
+            </Stack>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.4 }}>
+              {proposal.eventType}
+              {proposal.eventDate ? ` · ${proposal.eventDate}` : ''}
+              {proposal.location ? ` · ${proposal.location}` : ''}
+            </Typography>
+          </Box>
 
-      <Container maxWidth="lg">
+          <Button
+            size="small"
+            variant="outlined"
+            color="error"
+            startIcon={<DeleteOutlineIcon />}
+            onClick={handleDeleteBudget}
+          >
+            Eliminar
+          </Button>
+        </Stack>
+
+        {/* Stepper Interactivo de 3 Pasos */}
+        <Paper
+          elevation={0}
+          sx={{
+            p: { xs: 2, md: 2.5 },
+            mb: 3,
+            bgcolor: '#FFFFFF',
+            border: '1px solid #EAE4DC',
+            borderRadius: 2,
+          }}
+        >
+          <Stepper nonLinear activeStep={currentStep} alternativeLabel>
+            <Step completed={Boolean(linkedEvent)}>
+              <StepButton onClick={() => handleSelectStep(0)}>
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: currentStep === 0 ? 700 : 500 }}
+                >
+                  Paso 1: Presupuesto
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: { xs: 'none', sm: 'block' } }}
+                >
+                  Datos del cliente y confirmación
+                </Typography>
+              </StepButton>
+            </Step>
+
+            <Step
+              completed={
+                linkedEvent?.stage === 'En Etapa de Entrega' ||
+                linkedEvent?.stage === 'Finalizado'
+              }
+              disabled={!linkedEvent}
+            >
+              <StepButton onClick={() => handleSelectStep(1)}>
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: currentStep === 1 ? 700 : 500 }}
+                >
+                  Paso 2: Paquetes y Pagos
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: { xs: 'none', sm: 'block' } }}
+                >
+                  {linkedEvent ? 'Ítems dinámicos y depósitos' : 'Confirma Paso 1'}
+                </Typography>
+              </StepButton>
+            </Step>
+
+            <Step
+              completed={linkedEvent?.stage === 'Finalizado'}
+              disabled={!linkedEvent}
+            >
+              <StepButton onClick={() => handleSelectStep(2)}>
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: currentStep === 2 ? 700 : 500 }}
+                >
+                  Paso 3: Etapa de Entrega
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: { xs: 'none', sm: 'block' } }}
+                >
+                  {linkedEvent ? 'Fotos, entregables y cierre' : 'Confirma Paso 1'}
+                </Typography>
+              </StepButton>
+            </Step>
+          </Stepper>
+        </Paper>
+
         {feedback && (
           <Alert
             severity={feedback.type}
@@ -443,28 +545,45 @@ const BudgetProcessDetailContent = ({
           </Alert>
         )}
 
-        <Grid container spacing={4}>
-          {/* COLUMNA IZQUIERDA: Etapa 1 - Editar Datos del Presupuesto */}
-          <Grid size={{ xs: 12, lg: 5 }}>
-            <Paper
-              elevation={0}
+        {/* ==================== PANTALLA ÚNICA: PASO 1 (PRESUPUESTO) ==================== */}
+        {currentStep === 0 && (
+          <Paper
+            elevation={0}
+            sx={{
+              p: { xs: 3, md: 4 },
+              bgcolor: 'background.paper',
+              border: '1px solid #EAE4DC',
+              borderRadius: 2,
+            }}
+          >
+            <Stack
+              direction="row"
               sx={{
-                p: { xs: 3, md: 4 },
-                bgcolor: 'background.paper',
-                border: '1px solid #EAE4DC',
-                borderRadius: 2,
-                mb: 3,
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                mb: 2.5,
               }}
             >
-              <Typography variant="subtitle1" sx={{ mb: 0.5 }}>
-                Etapa 1
-              </Typography>
-              <Typography variant="h3" sx={{ fontSize: '1.85rem', mb: 2.5 }}>
-                Editar Datos del Presupuesto
-              </Typography>
+              <Box>
+                <Chip
+                  label="PASO 1 DE 3"
+                  size="small"
+                  sx={{
+                    bgcolor: 'primary.light',
+                    fontWeight: 700,
+                    letterSpacing: '0.1em',
+                    mb: 0.75,
+                  }}
+                />
+                <Typography variant="h3" sx={{ fontSize: '1.85rem' }}>
+                  Datos del Presupuesto
+                </Typography>
+              </Box>
+            </Stack>
 
-              <Box component="form" onSubmit={handleSaveBudget}>
-                <Stack spacing={2}>
+            <Box component="form" onSubmit={handleSaveBudget}>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 6 }}>
                   <TextField
                     label="Nombre del Cliente *"
                     value={clientName}
@@ -472,54 +591,66 @@ const BudgetProcessDetailContent = ({
                     size="small"
                     fullWidth
                     required
+                    sx={{ bgcolor: '#FFFFFF' }}
                   />
+                </Grid>
 
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                    <TextField
-                      label="Email *"
-                      type="email"
-                      value={clientEmail}
-                      onChange={(e) => setClientEmail(e.target.value)}
-                      size="small"
-                      fullWidth
-                      required
-                    />
-                    <TextField
-                      label="Teléfono / WhatsApp"
-                      value={clientPhone}
-                      onChange={(e) => setClientPhone(e.target.value)}
-                      size="small"
-                      fullWidth
-                    />
-                  </Stack>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    label="Email *"
+                    type="email"
+                    value={clientEmail}
+                    onChange={(e) => setClientEmail(e.target.value)}
+                    size="small"
+                    fullWidth
+                    required
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
 
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                    <TextField
-                      select
-                      label="Tipo de Evento"
-                      value={eventType}
-                      onChange={(e) => setEventType(e.target.value)}
-                      size="small"
-                      fullWidth
-                    >
-                      {EVENT_TYPES.map((type) => (
-                        <MenuItem key={type} value={type}>
-                          {type}
-                        </MenuItem>
-                      ))}
-                    </TextField>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    label="Teléfono / WhatsApp"
+                    value={clientPhone}
+                    onChange={(e) => setClientPhone(e.target.value)}
+                    size="small"
+                    fullWidth
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
 
-                    <TextField
-                      label="Fecha del Evento"
-                      type="date"
-                      value={eventDate}
-                      onChange={(e) => setEventDate(e.target.value)}
-                      size="small"
-                      fullWidth
-                      slotProps={{ inputLabel: { shrink: true } }}
-                    />
-                  </Stack>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    select
+                    label="Tipo de Evento"
+                    value={eventType}
+                    onChange={(e) => setEventType(e.target.value)}
+                    size="small"
+                    fullWidth
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  >
+                    {eventTypeOptions.map((type) => (
+                      <MenuItem key={type} value={type}>
+                        {type}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
 
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    label="Fecha del Evento"
+                    type="date"
+                    value={eventDate}
+                    onChange={(e) => setEventDate(e.target.value)}
+                    size="small"
+                    fullWidth
+                    slotProps={{ inputLabel: { shrink: true } }}
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
+
+                <Grid size={{ xs: 12, sm: 6 }}>
                   <TextField
                     label="Lugar / Salón del Evento"
                     value={location}
@@ -527,8 +658,11 @@ const BudgetProcessDetailContent = ({
                     placeholder="Ej: Estancia Villa María, Pilar"
                     size="small"
                     fullWidth
+                    sx={{ bgcolor: '#FFFFFF' }}
                   />
+                </Grid>
 
+                <Grid size={{ xs: 12, sm: 7 }}>
                   <TextField
                     select
                     label="Paquete / Presupuesto Estimado"
@@ -536,15 +670,18 @@ const BudgetProcessDetailContent = ({
                     onChange={(e) => setEstimatedBudget(e.target.value)}
                     size="small"
                     fullWidth
+                    sx={{ bgcolor: '#FFFFFF' }}
                   >
-                    {BUDGET_RANGES.map((range) => (
+                    {packageOptions.map((range) => (
                       <MenuItem key={range} value={range}>
                         {range}
                       </MenuItem>
                     ))}
                   </TextField>
+                </Grid>
 
-                  <FormControl size="small" fullWidth>
+                <Grid size={{ xs: 12, sm: 5 }}>
+                  <FormControl size="small" fullWidth sx={{ bgcolor: '#FFFFFF' }}>
                     <InputLabel>Estado del Presupuesto</InputLabel>
                     <Select
                       label="Estado del Presupuesto"
@@ -562,7 +699,9 @@ const BudgetProcessDetailContent = ({
                       </MenuItem>
                     </Select>
                   </FormControl>
+                </Grid>
 
+                <Grid size={{ xs: 12 }}>
                   <TextField
                     label="Mensaje / Notas del Presupuesto"
                     value={message}
@@ -571,49 +710,36 @@ const BudgetProcessDetailContent = ({
                     rows={3}
                     size="small"
                     fullWidth
+                    sx={{ bgcolor: '#FFFFFF' }}
                   />
+                </Grid>
+              </Grid>
 
-                  <Button
-                    type="submit"
-                    variant="contained"
-                    color="primary"
-                    startIcon={<SaveOutlinedIcon />}
-                    fullWidth
-                  >
-                    Guardar Cambios del Presupuesto
-                  </Button>
-                </Stack>
-              </Box>
-            </Paper>
-
-            {/* Acción para avanzar de Presupuesto a Evento si aún no fue avanzado */}
-            {!linkedEvent && (
-              <Paper
-                elevation={0}
-                sx={{
-                  p: 3,
-                  bgcolor: '#FFFFFF',
-                  border: '2px solid #D8C8B8',
-                  borderRadius: 2,
-                }}
-              >
-                <Stack
-                  direction="row"
-                  spacing={1}
-                  sx={{ alignItems: 'center', mb: 1 }}
+              {/* Si aún no avanzó a evento, ofrecer seña inicial opcional antes de pasar al Paso 2 */}
+              {!linkedEvent && (
+                <Box
+                  sx={{
+                    mt: 3,
+                    p: 2.5,
+                    bgcolor: '#FFFFFF',
+                    border: '1px dashed #D8C8B8',
+                    borderRadius: 1.5,
+                  }}
                 >
-                  <EventAvailableOutlinedIcon color="primary" />
-                  <Typography variant="h4" sx={{ fontSize: '1.25rem' }}>
-                    ¿El cliente aprobó el presupuesto?
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    sx={{ alignItems: 'center', mb: 1 }}
+                  >
+                    <EventAvailableOutlinedIcon color="primary" fontSize="small" />
+                    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                      Confirmación para pasar al Paso 2 (Evento, Paquetes y Pagos)
+                    </Typography>
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                    Si el cliente ya entregó una seña para reservar la fecha, puedes
+                    cargarla aquí antes de avanzar (opcional).
                   </Typography>
-                </Stack>
-                <Typography variant="body2" sx={{ mb: 2 }}>
-                  Avanza este presupuesto a <strong>Evento</strong> para habilitar la
-                  configuración dinámica de ítems del paquete, el control de
-                  depósitos/señas y la etapa de entrega de fotos.
-                </Typography>
-
-                <Stack spacing={1.5}>
                   <TextField
                     label="Seña / Depósito Inicial (Opcional ARS)"
                     type="number"
@@ -621,597 +747,756 @@ const BudgetProcessDetailContent = ({
                     value={initialDepositInput}
                     onChange={(e) => setInitialDepositInput(e.target.value)}
                     placeholder="Ej: 100000"
+                    sx={{ maxWidth: 320 }}
                     fullWidth
                   />
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    size="large"
-                    startIcon={<EventAvailableOutlinedIcon />}
-                    onClick={handleAdvanceBudget}
-                    fullWidth
-                  >
-                    Confirmar Presupuesto y Avanzar a Evento
-                  </Button>
-                </Stack>
-              </Paper>
-            )}
-          </Grid>
+                </Box>
+              )}
 
-          {/* COLUMNA DERECHA: Etapa 2 (Paquetes y Pagos) y Etapa 3 (Entrega) */}
-          <Grid size={{ xs: 12, lg: 7 }}>
-            {!linkedEvent ? (
-              <Paper
-                elevation={0}
-                sx={{
-                  p: { xs: 4, md: 6 },
-                  textAlign: 'center',
-                  bgcolor: 'background.paper',
-                  border: '1px dashed #D8C8B8',
-                  borderRadius: 2,
-                }}
+              <Divider sx={{ my: 3 }} />
+
+              {/* Navegación del Paso 1 */}
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={1.5}
+                sx={{ justifyContent: 'space-between', alignItems: 'stretch' }}
               >
-                <EventAvailableOutlinedIcon
-                  sx={{ fontSize: 48, color: 'text.secondary', mb: 1.5 }}
-                />
-                <Typography variant="h3" sx={{ mb: 1 }}>
-                  Proceso de Evento en Espera de Confirmación
-                </Typography>
-                <Typography
-                  variant="body2"
-                  sx={{ maxWidth: 480, mx: 'auto', mb: 3 }}
+                <Button
+                  type="submit"
+                  variant="outlined"
+                  color="primary"
+                  startIcon={<SaveOutlinedIcon />}
                 >
-                  Este presupuesto se encuentra en la <strong>Etapa 1</strong>. Cuando
-                  el cliente confirme, haz clic en el botón{' '}
-                  <strong>“Confirmar Presupuesto y Avanzar a Evento”</strong> para
-                  desbloquear los paquetes dinámicos, pagos por ítem y control de
-                  entrega.
-                </Typography>
+                  Guardar Cambios
+                </Button>
+
                 <Button
                   variant="contained"
                   color="primary"
-                  startIcon={<EventAvailableOutlinedIcon />}
-                  onClick={handleAdvanceBudget}
+                  size="large"
+                  endIcon={<ArrowForwardOutlinedIcon />}
+                  onClick={handleStep1Next}
                 >
-                  Avanzar Ahora a Proceso de Evento
+                  {linkedEvent
+                    ? 'Siguiente: Paso 2 (Paquetes y Pagos)'
+                    : 'Confirmar Presupuesto y Avanzar al Paso 2'}
                 </Button>
-              </Paper>
-            ) : (
-              <Stack spacing={3}>
-                {/* Cabecera Financiera y Selector de Etapa del Evento */}
-                <Paper
-                  elevation={0}
+              </Stack>
+            </Box>
+          </Paper>
+        )}
+
+        {/* ==================== PANTALLA ÚNICA: PASO 2 (PAQUETES Y PAGOS) ==================== */}
+        {currentStep === 1 && linkedEvent && (
+          <Paper
+            elevation={0}
+            sx={{
+              p: { xs: 3, md: 4 },
+              bgcolor: 'background.paper',
+              border: '1px solid #EAE4DC',
+              borderRadius: 2,
+            }}
+          >
+            {/* Cabecera del Paso 2 */}
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={2}
+              sx={{
+                justifyContent: 'space-between',
+                alignItems: { xs: 'flex-start', sm: 'center' },
+                mb: 2.5,
+              }}
+            >
+              <Box>
+                <Chip
+                  label="PASO 2 DE 3"
+                  size="small"
                   sx={{
-                    p: 3,
-                    bgcolor: 'background.paper',
-                    border: '1px solid #EAE4DC',
-                    borderRadius: 2,
+                    bgcolor: 'primary.light',
+                    fontWeight: 700,
+                    letterSpacing: '0.1em',
+                    mb: 0.75,
+                  }}
+                />
+                <Typography variant="h3" sx={{ fontSize: '1.85rem' }}>
+                  Evento, Paquetes y Pagos
+                </Typography>
+                <Stack
+                  direction="row"
+                  spacing={0.75}
+                  sx={{ alignItems: 'center', mt: 0.5, color: 'text.secondary' }}
+                >
+                  <PlaceOutlinedIcon sx={{ fontSize: 16 }} />
+                  <Typography variant="body2">
+                    {linkedEvent.packageName} · Lugar:{' '}
+                    <strong>{linkedEvent.location}</strong>
+                  </Typography>
+                </Stack>
+              </Box>
+
+              <FormControl size="small" sx={{ minWidth: 210, bgcolor: '#FFFFFF' }}>
+                <InputLabel>Estado del Evento</InputLabel>
+                <Select
+                  label="Estado del Evento"
+                  value={linkedEvent.stage}
+                  onChange={(e: SelectChangeEvent) =>
+                    onSetEventStage(
+                      linkedEvent.eventId,
+                      e.target.value as EventProcessStage
+                    )
+                  }
+                >
+                  <MenuItem value="Evento Confirmado">
+                    Evento Confirmado
+                  </MenuItem>
+                  <MenuItem value="En Paquetes y Pagos">
+                    En Paquetes y Pagos
+                  </MenuItem>
+                  <MenuItem value="En Etapa de Entrega">
+                    En Etapa de Entrega
+                  </MenuItem>
+                  <MenuItem value="Finalizado">Finalizado</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+
+            {/* Resumen Financiero */}
+            <Box
+              sx={{
+                bgcolor: '#FFFFFF',
+                p: 2,
+                borderRadius: 1.5,
+                border: '1px solid #EAE4DC',
+                mb: 3,
+              }}
+            >
+              <Stack
+                direction="row"
+                sx={{
+                  justifyContent: 'space-between',
+                  mb: 1,
+                  flexWrap: 'wrap',
+                  gap: 1,
+                }}
+              >
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                  Total Paquete: {formatCurrency(linkedEvent.totalPackageAmount)}
+                </Typography>
+                <Typography
+                  variant="body2"
+                  sx={{ color: 'success.main', fontWeight: 700 }}
+                >
+                  Abonado: {formatCurrency(linkedEvent.totalPaidAmount)} (
+                  {paymentPercentage}%)
+                </Typography>
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color:
+                      linkedEvent.pendingBalance === 0
+                        ? 'success.main'
+                        : 'error.main',
+                    fontWeight: 700,
                   }}
                 >
-                  <Stack
-                    direction={{ xs: 'column', sm: 'row' }}
-                    spacing={2}
-                    sx={{
-                      justifyContent: 'space-between',
-                      alignItems: { xs: 'flex-start', sm: 'center' },
-                      mb: 2,
-                    }}
+                  Saldo Pendiente: {formatCurrency(linkedEvent.pendingBalance)}
+                </Typography>
+              </Stack>
+              <LinearProgress
+                variant="determinate"
+                value={paymentPercentage}
+                sx={{ height: 8, borderRadius: 4, bgcolor: '#EAE4DC' }}
+              />
+            </Box>
+
+            {/* Bloque 1: Ítems Dinámicos del Paquete */}
+            <Typography variant="h4" sx={{ fontSize: '1.2rem', mb: 0.5 }}>
+              Ítems Dinámicos del Paquete ({linkedEvent.packageItems.length})
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              Agrega o quita conceptos según lo que elija el cliente y controla cuánto
+              se abonó por cada uno.
+            </Typography>
+
+            <TableContainer
+              sx={{
+                bgcolor: '#FFFFFF',
+                borderRadius: 1.5,
+                border: '1px solid #EAE4DC',
+                mb: 2,
+              }}
+            >
+              <Table size="small">
+                <TableHead>
+                  <TableRow sx={{ bgcolor: '#FAF7F2' }}>
+                    <TableCell sx={{ fontWeight: 700 }}>Concepto</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Precio</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Pagado</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>Estado</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                      Quitar
+                    </TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {linkedEvent.packageItems.map((item) => {
+                    const isFullyPaid = item.paidAmount >= item.price;
+                    return (
+                      <TableRow key={item.itemId} hover>
+                        <TableCell sx={{ fontWeight: 600 }}>
+                          {item.concept}
+                        </TableCell>
+                        <TableCell>{formatCurrency(item.price)}</TableCell>
+                        <TableCell>
+                          <Chip
+                            label={formatCurrency(item.paidAmount)}
+                            size="small"
+                            color={isFullyPaid ? 'success' : 'warning'}
+                            variant="outlined"
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Chip
+                            label={
+                              item.delivered
+                                ? 'Entregado'
+                                : isFullyPaid
+                                  ? 'Pagado'
+                                  : 'Pendiente'
+                            }
+                            size="small"
+                            color={
+                              item.delivered
+                                ? 'success'
+                                : isFullyPaid
+                                  ? 'info'
+                                  : 'default'
+                            }
+                            onClick={() =>
+                              onToggleItemDelivered(
+                                linkedEvent.eventId,
+                                item.itemId
+                              )
+                            }
+                            sx={{ cursor: 'pointer' }}
+                          />
+                        </TableCell>
+                        <TableCell align="right">
+                          <Tooltip title="Quitar ítem">
+                            <IconButton
+                              size="small"
+                              color="error"
+                              onClick={() =>
+                                onRemoveEventItem(
+                                  linkedEvent.eventId,
+                                  item.itemId
+                                )
+                              }
+                            >
+                              <DeleteOutlineIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </TableContainer>
+
+            {/* Agregar Nuevo Ítem */}
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.25}
+              sx={{ mb: 3.5 }}
+            >
+              <TextField
+                label="Nuevo concepto (Ej: Álbum extra, Dron, Hora adicional)"
+                size="small"
+                value={newItemConcept}
+                onChange={(e) => setNewItemConcept(e.target.value)}
+                fullWidth
+                sx={{ bgcolor: '#FFFFFF' }}
+              />
+              <TextField
+                label="Precio (ARS)"
+                type="number"
+                size="small"
+                value={newItemPrice}
+                onChange={(e) => setNewItemPrice(e.target.value)}
+                sx={{ minWidth: 150, bgcolor: '#FFFFFF' }}
+              />
+              <Button
+                variant="outlined"
+                startIcon={<AddCircleOutlineIcon />}
+                onClick={handleAddDynamicItem}
+                sx={{ whiteSpace: 'nowrap' }}
+              >
+                Sumar Ítem
+              </Button>
+            </Stack>
+
+            <Divider sx={{ my: 3 }} />
+
+            {/* Bloque 2: Depósitos / Señas */}
+            <Stack
+              direction="row"
+              spacing={1}
+              sx={{ alignItems: 'center', mb: 1.5 }}
+            >
+              <PaymentsOutlinedIcon color="primary" fontSize="small" />
+              <Typography variant="h4" sx={{ fontSize: '1.2rem' }}>
+                Registrar Depósito / Pago
+              </Typography>
+            </Stack>
+
+            <Grid container spacing={1.5} sx={{ mb: 2 }}>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <TextField
+                  label="Monto (ARS)"
+                  type="number"
+                  size="small"
+                  value={depositAmount}
+                  onChange={(e) => setDepositAmount(e.target.value)}
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <FormControl size="small" fullWidth sx={{ bgcolor: '#FFFFFF' }}>
+                  <InputLabel>Método</InputLabel>
+                  <Select
+                    label="Método"
+                    value={depositMethod}
+                    onChange={(e: SelectChangeEvent) =>
+                      setDepositMethod(e.target.value as DepositMethod)
+                    }
                   >
-                    <Box>
-                      <Typography variant="subtitle1">
-                        Etapa 2 · Proceso del Evento
-                      </Typography>
-                      <Typography variant="h3" sx={{ fontSize: '1.8rem' }}>
-                        {linkedEvent.packageName}
-                      </Typography>
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        sx={{ alignItems: 'center', mt: 0.5 }}
-                      >
-                        <PlaceOutlinedIcon fontSize="small" color="action" />
-                        <Typography variant="body2">
-                          Lugar: <strong>{linkedEvent.location}</strong>
-                        </Typography>
-                      </Stack>
-                    </Box>
+                    <MenuItem value="Transferencia">Transferencia</MenuItem>
+                    <MenuItem value="Efectivo">Efectivo</MenuItem>
+                    <MenuItem value="Tarjeta">Tarjeta</MenuItem>
+                    <MenuItem value="MercadoPago">MercadoPago</MenuItem>
+                  </Select>
+                </FormControl>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <FormControl size="small" fullWidth sx={{ bgcolor: '#FFFFFF' }}>
+                  <InputLabel>Aplicar a ítem del paquete</InputLabel>
+                  <Select
+                    label="Aplicar a ítem del paquete"
+                    value={depositTargetItem}
+                    onChange={(e: SelectChangeEvent) =>
+                      setDepositTargetItem(e.target.value)
+                    }
+                  >
+                    <MenuItem value="">
+                      Distribución automática en el paquete
+                    </MenuItem>
+                    {linkedEvent.packageItems.map((it) => (
+                      <MenuItem key={it.itemId} value={it.itemId}>
+                        {it.concept} (Falta:{' '}
+                        {formatCurrency(Math.max(0, it.price - it.paidAmount))})
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 8 }}>
+                <TextField
+                  label="Nota del pago (Ej: Seña 50%, Cuota álbum)"
+                  size="small"
+                  value={depositNote}
+                  onChange={(e) => setDepositNote(e.target.value)}
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  fullWidth
+                  onClick={handleAddDepositSubmit}
+                  sx={{ height: 40 }}
+                >
+                  Registrar Depósito
+                </Button>
+              </Grid>
+            </Grid>
 
-                    <FormControl size="small" sx={{ minWidth: 230 }}>
-                      <InputLabel>Etapa Actual del Evento</InputLabel>
-                      <Select
-                        label="Etapa Actual del Evento"
-                        value={linkedEvent.stage}
-                        onChange={(e: SelectChangeEvent) =>
-                          onSetEventStage(
-                            linkedEvent.eventId,
-                            e.target.value as EventProcessStage
-                          )
-                        }
-                        sx={{ bgcolor: '#FFFFFF' }}
-                      >
-                        <MenuItem value="Evento Confirmado">
-                          1. Evento Confirmado
-                        </MenuItem>
-                        <MenuItem value="En Paquetes y Pagos">
-                          2. En Paquetes y Pagos
-                        </MenuItem>
-                        <MenuItem value="En Etapa de Entrega">
-                          3. En Etapa de Entrega
-                        </MenuItem>
-                        <MenuItem value="Finalizado">4. Finalizado</MenuItem>
-                      </Select>
-                    </FormControl>
-                  </Stack>
-
-                  {/* Barra de Progreso de Pagos */}
-                  <Box sx={{ bgcolor: '#FFFFFF', p: 2, borderRadius: 1.5 }}>
+            {linkedEvent.deposits.length > 0 && (
+              <Box sx={{ mt: 2 }}>
+                <Typography
+                  variant="caption"
+                  sx={{ fontWeight: 700, display: 'block', mb: 1 }}
+                >
+                  Historial de Pagos ({linkedEvent.deposits.length}):
+                </Typography>
+                <Stack spacing={0.75} sx={{ maxHeight: 160, overflowY: 'auto' }}>
+                  {linkedEvent.deposits.map((dep) => (
                     <Stack
+                      key={dep.depositId}
                       direction="row"
                       sx={{
                         justifyContent: 'space-between',
-                        mb: 1,
-                        flexWrap: 'wrap',
-                        gap: 1,
+                        fontSize: '0.82rem',
+                        bgcolor: '#FFFFFF',
+                        p: 1.1,
+                        borderRadius: 1,
+                        border: '1px solid #EAE4DC',
                       }}
                     >
-                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        Total Paquete:{' '}
-                        {formatCurrency(linkedEvent.totalPackageAmount)}
-                      </Typography>
-                      <Typography
-                        variant="body2"
-                        sx={{ color: 'success.main', fontWeight: 700 }}
-                      >
-                        Abonado: {formatCurrency(linkedEvent.totalPaidAmount)}
-                      </Typography>
-                      <Typography
-                        variant="body2"
-                        sx={{
-                          color:
-                            linkedEvent.pendingBalance === 0
-                              ? 'success.main'
-                              : 'error.main',
-                          fontWeight: 700,
-                        }}
-                      >
-                        Saldo Pendiente:{' '}
-                        {formatCurrency(linkedEvent.pendingBalance)}
+                      <span>
+                        <strong>{formatCurrency(dep.amount)}</strong> ·{' '}
+                        {dep.method} — {dep.note}
+                      </span>
+                      <Typography variant="caption" color="text.secondary">
+                        {dep.date}
                       </Typography>
                     </Stack>
-                    <LinearProgress
-                      variant="determinate"
-                      value={
-                        linkedEvent.totalPackageAmount > 0
-                          ? Math.min(
-                              100,
-                              Math.round(
-                                (linkedEvent.totalPaidAmount /
-                                  linkedEvent.totalPackageAmount) *
-                                  100
-                              )
-                            )
-                          : 0
-                      }
-                      sx={{
-                        height: 8,
-                        borderRadius: 4,
-                        bgcolor: '#EAE4DC',
-                      }}
-                    />
-                  </Box>
-                </Paper>
+                  ))}
+                </Stack>
+              </Box>
+            )}
 
-                {/* Ítems Dinámicos del Paquete */}
-                <Paper
-                  elevation={0}
+            <Divider sx={{ my: 3 }} />
+
+            {/* Navegación del Paso 2 */}
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.5}
+              sx={{ justifyContent: 'space-between', alignItems: 'stretch' }}
+            >
+              <Button
+                variant="outlined"
+                color="inherit"
+                startIcon={<ArrowBackOutlinedIcon />}
+                onClick={() => handleSelectStep(0)}
+              >
+                Anterior: Paso 1 (Presupuesto)
+              </Button>
+
+              <Button
+                variant="contained"
+                color="primary"
+                size="large"
+                endIcon={<ArrowForwardOutlinedIcon />}
+                onClick={handleStep2Next}
+              >
+                Siguiente: Paso 3 (Etapa de Entrega)
+              </Button>
+            </Stack>
+          </Paper>
+        )}
+
+        {/* ==================== PANTALLA ÚNICA: PASO 3 (ETAPA DE ENTREGA) ==================== */}
+        {currentStep === 2 && linkedEvent && (
+          <Paper
+            elevation={0}
+            sx={{
+              p: { xs: 3, md: 4 },
+              bgcolor: 'background.paper',
+              border: '1px solid #EAE4DC',
+              borderRadius: 2,
+            }}
+          >
+            {/* Cabecera del Paso 3 */}
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={2}
+              sx={{
+                justifyContent: 'space-between',
+                alignItems: { xs: 'flex-start', sm: 'center' },
+                mb: 2.5,
+              }}
+            >
+              <Box>
+                <Chip
+                  label="PASO 3 DE 3"
+                  size="small"
                   sx={{
-                    p: 3,
-                    bgcolor: 'background.paper',
+                    bgcolor: 'primary.light',
+                    fontWeight: 700,
+                    letterSpacing: '0.1em',
+                    mb: 0.75,
+                  }}
+                />
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <LocalShippingOutlinedIcon color="primary" />
+                  <Typography variant="h3" sx={{ fontSize: '1.85rem' }}>
+                    Etapa de Entrega
+                  </Typography>
+                </Stack>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                  Controla las fotografías entregadas, el material físico, el link de
+                  descarga y el cierre final del saldo.
+                </Typography>
+              </Box>
+
+              {linkedEvent.stage === 'Finalizado' && (
+                <Chip
+                  icon={<CheckCircleOutlineIcon />}
+                  label="Proceso Finalizado"
+                  color="success"
+                  sx={{ fontWeight: 700 }}
+                />
+              )}
+            </Stack>
+
+            {/* Resumen de Cierre (Saldo + Fotos) */}
+            <Grid container spacing={2} sx={{ mb: 3 }}>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <Box
+                  sx={{
+                    p: 2,
+                    bgcolor: '#FFFFFF',
+                    borderRadius: 1.5,
                     border: '1px solid #EAE4DC',
-                    borderRadius: 2,
                   }}
                 >
-                  <Typography variant="h4" sx={{ fontSize: '1.35rem', mb: 0.5 }}>
-                    Ítems Dinámicos del Paquete ({linkedEvent.packageItems.length})
-                  </Typography>
-                  <Typography variant="body2" sx={{ mb: 2 }}>
-                    Agrega o quita conceptos según lo que elija el cliente (cobertura,
-                    álbum impreso, pre-boda, dron, horas extra) y controla cuánto se
-                    fue pagando por cada ítem.
-                  </Typography>
-
-                  <TableContainer
-                    sx={{ bgcolor: '#FFFFFF', borderRadius: 1.5, mb: 2.5 }}
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}
                   >
-                    <Table size="small">
-                      <TableHead>
-                        <TableRow>
-                          <TableCell sx={{ fontWeight: 700 }}>Concepto</TableCell>
-                          <TableCell sx={{ fontWeight: 700 }}>Precio</TableCell>
-                          <TableCell sx={{ fontWeight: 700 }}>Pagado</TableCell>
-                          <TableCell sx={{ fontWeight: 700 }}>Estado</TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 700 }}>
-                            Acción
-                          </TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {linkedEvent.packageItems.map((item) => {
-                          const isFullyPaid = item.paidAmount >= item.price;
-                          return (
-                            <TableRow key={item.itemId} hover>
-                              <TableCell sx={{ fontWeight: 600 }}>
-                                {item.concept}
-                              </TableCell>
-                              <TableCell>{formatCurrency(item.price)}</TableCell>
-                              <TableCell>
-                                <Chip
-                                  label={formatCurrency(item.paidAmount)}
-                                  size="small"
-                                  color={isFullyPaid ? 'success' : 'warning'}
-                                  variant="outlined"
-                                />
-                              </TableCell>
-                              <TableCell>
-                                <Chip
-                                  label={
-                                    item.delivered
-                                      ? 'Entregado'
-                                      : isFullyPaid
-                                        ? 'Pagado'
-                                        : 'Pendiente'
-                                  }
-                                  size="small"
-                                  color={
-                                    item.delivered
-                                      ? 'success'
-                                      : isFullyPaid
-                                        ? 'info'
-                                        : 'default'
-                                  }
-                                  onClick={() =>
-                                    onToggleItemDelivered(
-                                      linkedEvent.eventId,
-                                      item.itemId
-                                    )
-                                  }
-                                  sx={{ cursor: 'pointer' }}
-                                />
-                              </TableCell>
-                              <TableCell align="right">
-                                <Tooltip title="Quitar ítem del paquete">
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    onClick={() =>
-                                      onRemoveEventItem(
-                                        linkedEvent.eventId,
-                                        item.itemId
-                                      )
-                                    }
-                                  >
-                                    <DeleteOutlineIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                  </TableContainer>
-
-                  {/* Agregar Nuevo Ítem Dinámico */}
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                    <TextField
-                      label="Nuevo concepto (Ej: Álbum extra, Dron, Hora adicional)"
+                    ESTADO DEL DINERO
+                  </Typography>
+                  <Stack
+                    direction="row"
+                    sx={{ justifyContent: 'space-between', alignItems: 'center' }}
+                  >
+                    <Typography variant="h4" sx={{ fontSize: '1.25rem' }}>
+                      {linkedEvent.delivery.isMoneySettled
+                        ? 'Saldado 100%'
+                        : `Resta ${formatCurrency(linkedEvent.pendingBalance)}`}
+                    </Typography>
+                    <Chip
+                      icon={<CheckCircleOutlineIcon />}
+                      label={
+                        linkedEvent.delivery.isMoneySettled
+                          ? 'Saldado'
+                          : 'Pendiente'
+                      }
+                      color={
+                        linkedEvent.delivery.isMoneySettled
+                          ? 'success'
+                          : 'warning'
+                      }
                       size="small"
-                      value={newItemConcept}
-                      onChange={(e) => setNewItemConcept(e.target.value)}
-                      fullWidth
-                      sx={{ bgcolor: '#FFFFFF' }}
                     />
-                    <TextField
-                      label="Precio (ARS)"
-                      type="number"
-                      size="small"
-                      value={newItemPrice}
-                      onChange={(e) => setNewItemPrice(e.target.value)}
-                      sx={{ minWidth: 150, bgcolor: '#FFFFFF' }}
-                    />
-                    <Button
-                      variant="outlined"
-                      startIcon={<AddCircleOutlineIcon />}
-                      onClick={handleAddDynamicItem}
-                      sx={{ whiteSpace: 'nowrap' }}
-                    >
-                      Sumar Ítem
-                    </Button>
                   </Stack>
-                </Paper>
+                </Box>
+              </Grid>
 
-                {/* Depósitos / Pagos y Etapa 3 de Entrega */}
-                <Grid container spacing={3}>
-                  {/* Depósitos y Pagos */}
-                  <Grid size={{ xs: 12, md: 6 }}>
-                    <Paper
-                      elevation={0}
-                      sx={{
-                        p: 3,
-                        bgcolor: 'background.paper',
-                        border: '1px solid #EAE4DC',
-                        borderRadius: 2,
-                        height: '100%',
-                      }}
-                    >
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        sx={{ alignItems: 'center', mb: 1.5 }}
-                      >
-                        <PaymentsOutlinedIcon color="primary" fontSize="small" />
-                        <Typography variant="h4" sx={{ fontSize: '1.25rem' }}>
-                          Registrar Depósito / Pago
-                        </Typography>
-                      </Stack>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <Box
+                  sx={{
+                    p: 2,
+                    bgcolor: '#FFFFFF',
+                    borderRadius: 1.5,
+                    border: '1px solid #EAE4DC',
+                  }}
+                >
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontWeight: 700, display: 'block', mb: 0.5 }}
+                  >
+                    FOTOGRAFÍAS ENTREGADAS
+                  </Typography>
+                  <Stack
+                    direction="row"
+                    sx={{ justifyContent: 'space-between', alignItems: 'center' }}
+                  >
+                    <Typography variant="h4" sx={{ fontSize: '1.25rem' }}>
+                      {linkedEvent.delivery.photosDelivered} /{' '}
+                      {linkedEvent.delivery.photosToDeliver}
+                    </Typography>
+                    <Chip
+                      icon={<CheckCircleOutlineIcon />}
+                      label={
+                        linkedEvent.delivery.isPhotosDelivered
+                          ? 'Entregadas ✓'
+                          : 'Marcar Entregadas'
+                      }
+                      color={
+                        linkedEvent.delivery.isPhotosDelivered
+                          ? 'success'
+                          : 'default'
+                      }
+                      onClick={() =>
+                        onSaveEventDelivery(linkedEvent.eventId, {
+                          isPhotosDelivered:
+                            !linkedEvent.delivery.isPhotosDelivered,
+                          photosDelivered: !linkedEvent.delivery
+                            .isPhotosDelivered
+                            ? linkedEvent.delivery.photosToDeliver
+                            : linkedEvent.delivery.photosDelivered,
+                        })
+                      }
+                      sx={{ cursor: 'pointer', fontWeight: 600 }}
+                      size="small"
+                    />
+                  </Stack>
+                </Box>
+              </Grid>
+            </Grid>
 
-                      <Stack spacing={1.5}>
-                        <Stack direction="row" spacing={1}>
-                          <TextField
-                            label="Monto (ARS)"
-                            type="number"
-                            size="small"
-                            value={depositAmount}
-                            onChange={(e) => setDepositAmount(e.target.value)}
-                            fullWidth
-                            sx={{ bgcolor: '#FFFFFF' }}
-                          />
-                          <FormControl
-                            size="small"
-                            sx={{ minWidth: 135, bgcolor: '#FFFFFF' }}
-                          >
-                            <InputLabel>Método</InputLabel>
-                            <Select
-                              label="Método"
-                              value={depositMethod}
-                              onChange={(e: SelectChangeEvent) =>
-                                setDepositMethod(e.target.value as DepositMethod)
-                              }
-                            >
-                              <MenuItem value="Transferencia">
-                                Transferencia
-                              </MenuItem>
-                              <MenuItem value="Efectivo">Efectivo</MenuItem>
-                              <MenuItem value="Tarjeta">Tarjeta</MenuItem>
-                              <MenuItem value="MercadoPago">
-                                MercadoPago
-                              </MenuItem>
-                            </Select>
-                          </FormControl>
-                        </Stack>
+            {/* Controles de Entrega */}
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  label="Fotos Entregadas"
+                  type="number"
+                  size="small"
+                  value={linkedEvent.delivery.photosDelivered}
+                  onChange={(e) =>
+                    onSaveEventDelivery(linkedEvent.eventId, {
+                      photosDelivered: Number(e.target.value),
+                    })
+                  }
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
 
-                        <FormControl
-                          size="small"
-                          fullWidth
-                          sx={{ bgcolor: '#FFFFFF' }}
-                        >
-                          <InputLabel>Aplicar a ítem del paquete</InputLabel>
-                          <Select
-                            label="Aplicar a ítem del paquete"
-                            value={depositTargetItem}
-                            onChange={(e: SelectChangeEvent) =>
-                              setDepositTargetItem(e.target.value)
-                            }
-                          >
-                            <MenuItem value="">
-                              Distribución automática en el paquete
-                            </MenuItem>
-                            {linkedEvent.packageItems.map((it) => (
-                              <MenuItem key={it.itemId} value={it.itemId}>
-                                {it.concept} (Falta:{' '}
-                                {formatCurrency(
-                                  Math.max(0, it.price - it.paidAmount)
-                                )}
-                                )
-                              </MenuItem>
-                            ))}
-                          </Select>
-                        </FormControl>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  label="Total de Fotos a Entregar"
+                  type="number"
+                  size="small"
+                  value={linkedEvent.delivery.photosToDeliver}
+                  onChange={(e) =>
+                    onSaveEventDelivery(linkedEvent.eventId, {
+                      photosToDeliver: Number(e.target.value),
+                    })
+                  }
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
 
-                        <TextField
-                          label="Nota del pago (Ej: Seña 50%, Cuota álbum)"
-                          size="small"
-                          value={depositNote}
-                          onChange={(e) => setDepositNote(e.target.value)}
-                          fullWidth
-                          sx={{ bgcolor: '#FFFFFF' }}
-                        />
+              <Grid size={{ xs: 12 }}>
+                <TextField
+                  label="Entregables Físicos (Álbum, Fotolibro, Pendrive, Caja)"
+                  size="small"
+                  value={linkedEvent.delivery.physicalDeliverables}
+                  onChange={(e) =>
+                    onSaveEventDelivery(linkedEvent.eventId, {
+                      physicalDeliverables: e.target.value,
+                    })
+                  }
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
 
-                        <Button
-                          variant="contained"
-                          color="primary"
-                          onClick={handleAddDepositSubmit}
-                        >
-                          Registrar Depósito
-                        </Button>
-                      </Stack>
+              <Grid size={{ xs: 12 }}>
+                <TextField
+                  label="Link de Galería / Descarga Online"
+                  size="small"
+                  value={linkedEvent.delivery.deliveryLink}
+                  onChange={(e) =>
+                    onSaveEventDelivery(linkedEvent.eventId, {
+                      deliveryLink: e.target.value,
+                    })
+                  }
+                  placeholder="https://drive.google.com/..."
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
 
-                      {linkedEvent.deposits.length > 0 && (
-                        <Box sx={{ mt: 2.5 }}>
-                          <Divider sx={{ mb: 1.5 }} />
-                          <Typography
-                            variant="caption"
-                            sx={{ fontWeight: 700, display: 'block', mb: 1 }}
-                          >
-                            Historial de Pagos ({linkedEvent.deposits.length}):
-                          </Typography>
-                          <Stack
-                            spacing={0.75}
-                            sx={{ maxHeight: 160, overflowY: 'auto' }}
-                          >
-                            {linkedEvent.deposits.map((dep) => (
-                              <Stack
-                                key={dep.depositId}
-                                direction="row"
-                                sx={{
-                                  justifyContent: 'space-between',
-                                  fontSize: '0.78rem',
-                                  bgcolor: '#FFFFFF',
-                                  p: 1,
-                                  borderRadius: 1,
-                                  border: '1px solid #EAE4DC',
-                                }}
-                              >
-                                <span>
-                                  <strong>{formatCurrency(dep.amount)}</strong> ·{' '}
-                                  {dep.method} ({dep.note})
-                                </span>
-                                <span>{dep.date}</span>
-                              </Stack>
-                            ))}
-                          </Stack>
-                        </Box>
-                      )}
-                    </Paper>
-                  </Grid>
+              <Grid size={{ xs: 12 }}>
+                <TextField
+                  label="Notas de Entrega"
+                  size="small"
+                  multiline
+                  rows={3}
+                  value={linkedEvent.delivery.deliveryNotes || ''}
+                  onChange={(e) =>
+                    onSaveEventDelivery(linkedEvent.eventId, {
+                      deliveryNotes: e.target.value,
+                    })
+                  }
+                  placeholder="Comentarios sobre el retiro del álbum, confirmación del cliente, etc."
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+            </Grid>
 
-                  {/* Etapa 3: Entrega de Fotos, Material y Saldo */}
-                  <Grid size={{ xs: 12, md: 6 }}>
-                    <Paper
-                      elevation={0}
-                      sx={{
-                        p: 3,
-                        bgcolor: 'background.paper',
-                        border: '1px solid #EAE4DC',
-                        borderRadius: 2,
-                        height: '100%',
-                      }}
-                    >
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        sx={{ alignItems: 'center', mb: 1.5 }}
-                      >
-                        <LocalShippingOutlinedIcon
-                          color="primary"
-                          fontSize="small"
-                        />
-                        <Typography variant="h4" sx={{ fontSize: '1.25rem' }}>
-                          Etapa 3: Control de Entrega
-                        </Typography>
-                      </Stack>
+            <Divider sx={{ my: 3 }} />
 
-                      <Stack spacing={1.5}>
-                        <Stack direction="row" spacing={1}>
-                          <TextField
-                            label="Fotos Entregadas"
-                            type="number"
-                            size="small"
-                            value={linkedEvent.delivery.photosDelivered}
-                            onChange={(e) =>
-                              onSaveEventDelivery(linkedEvent.eventId, {
-                                photosDelivered: Number(e.target.value),
-                              })
-                            }
-                            fullWidth
-                            sx={{ bgcolor: '#FFFFFF' }}
-                          />
-                          <TextField
-                            label="Total a Entregar"
-                            type="number"
-                            size="small"
-                            value={linkedEvent.delivery.photosToDeliver}
-                            onChange={(e) =>
-                              onSaveEventDelivery(linkedEvent.eventId, {
-                                photosToDeliver: Number(e.target.value),
-                              })
-                            }
-                            fullWidth
-                            sx={{ bgcolor: '#FFFFFF' }}
-                          />
-                        </Stack>
+            {/* Navegación del Paso 3 */}
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.5}
+              sx={{ justifyContent: 'space-between', alignItems: 'stretch' }}
+            >
+              <Button
+                variant="outlined"
+                color="inherit"
+                startIcon={<ArrowBackOutlinedIcon />}
+                onClick={() => handleSelectStep(1)}
+              >
+                Anterior: Paso 2 (Paquetes y Pagos)
+              </Button>
 
-                        <TextField
-                          label="Entregables Físicos (Álbum, Pendrive, Caja)"
-                          size="small"
-                          value={linkedEvent.delivery.physicalDeliverables}
-                          onChange={(e) =>
-                            onSaveEventDelivery(linkedEvent.eventId, {
-                              physicalDeliverables: e.target.value,
-                            })
-                          }
-                          fullWidth
-                          sx={{ bgcolor: '#FFFFFF' }}
-                        />
+              {linkedEvent.stage === 'Finalizado' ? (
+                <Button
+                  variant="contained"
+                  color="success"
+                  startIcon={<CheckCircleOutlineIcon />}
+                  onClick={() => navigate('/private/processes')}
+                >
+                  Finalizado · Volver a Presupuestos
+                </Button>
+              ) : (
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="large"
+                  startIcon={<CheckCircleOutlineIcon />}
+                  onClick={handleFinishProcess}
+                >
+                  Finalizar Proceso y Entrega
+                </Button>
+              )}
+            </Stack>
+          </Paper>
+        )}
 
-                        <TextField
-                          label="Link de Galería / Descarga"
-                          size="small"
-                          value={linkedEvent.delivery.deliveryLink}
-                          onChange={(e) =>
-                            onSaveEventDelivery(linkedEvent.eventId, {
-                              deliveryLink: e.target.value,
-                            })
-                          }
-                          placeholder="https://drive.google.com/..."
-                          fullWidth
-                          sx={{ bgcolor: '#FFFFFF' }}
-                        />
-
-                        <Stack
-                          direction="row"
-                          spacing={1}
-                          sx={{ flexWrap: 'wrap', gap: 1, pt: 0.5 }}
-                        >
-                          <Chip
-                            icon={<CheckCircleOutlineIcon />}
-                            label={
-                              linkedEvent.delivery.isMoneySettled
-                                ? 'Dinero Saldado ✓'
-                                : `Debe ${formatCurrency(linkedEvent.pendingBalance)}`
-                            }
-                            color={
-                              linkedEvent.delivery.isMoneySettled
-                                ? 'success'
-                                : 'warning'
-                            }
-                            size="small"
-                          />
-
-                          <Chip
-                            icon={<CheckCircleOutlineIcon />}
-                            label={
-                              linkedEvent.delivery.isPhotosDelivered
-                                ? 'Fotos Entregadas ✓'
-                                : 'Marcar Fotos Entregadas'
-                            }
-                            color={
-                              linkedEvent.delivery.isPhotosDelivered
-                                ? 'success'
-                                : 'default'
-                            }
-                            onClick={() =>
-                              onSaveEventDelivery(linkedEvent.eventId, {
-                                isPhotosDelivered:
-                                  !linkedEvent.delivery.isPhotosDelivered,
-                                photosDelivered: !linkedEvent.delivery
-                                  .isPhotosDelivered
-                                  ? linkedEvent.delivery.photosToDeliver
-                                  : linkedEvent.delivery.photosDelivered,
-                              })
-                            }
-                            sx={{ cursor: 'pointer' }}
-                            size="small"
-                          />
-                        </Stack>
-                      </Stack>
-                    </Paper>
-                  </Grid>
-                </Grid>
-              </Stack>
-            )}
-          </Grid>
-        </Grid>
+        {/* Fallback seguro si intenta ver paso 2 o 3 sin evento confirmado */}
+        {currentStep > 0 && !linkedEvent && (
+          <Paper
+            elevation={0}
+            sx={{
+              p: 5,
+              textAlign: 'center',
+              bgcolor: 'background.paper',
+              border: '1px dashed #D8C8B8',
+              borderRadius: 2,
+            }}
+          >
+            <LockOutlinedIcon
+              sx={{ fontSize: 40, color: 'text.secondary', mb: 1 }}
+            />
+            <Typography variant="h3" sx={{ mb: 1 }}>
+              Paso bloqueado
+            </Typography>
+            <Typography variant="body2" sx={{ mb: 2.5 }}>
+              Debes confirmar el presupuesto en el Paso 1 para avanzar a esta etapa.
+            </Typography>
+            <Button
+              variant="contained"
+              onClick={() => setCurrentStep(0)}
+              startIcon={<ArrowBackOutlinedIcon />}
+            >
+              Ir al Paso 1
+            </Button>
+          </Paper>
+        )}
       </Container>
     </Box>
   );

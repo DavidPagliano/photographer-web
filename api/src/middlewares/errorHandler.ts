@@ -12,6 +12,10 @@ import {
     EventNotFoundError
 } from "../services/event.service";
 import {
+    PackageConflictError,
+    PackageNotFoundError
+} from "../services/package.service";
+import {
     ProjectConflictError,
     ProjectNotFoundError
 } from "../services/project.service";
@@ -21,7 +25,8 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
         error instanceof ProjectNotFoundError ||
         error instanceof ClientNotFoundError ||
         error instanceof BudgetNotFoundError ||
-        error instanceof EventNotFoundError
+        error instanceof EventNotFoundError ||
+        error instanceof PackageNotFoundError
     ) {
         res.status(404).json({ message: error.message });
         return;
@@ -31,7 +36,8 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
         error instanceof ProjectConflictError ||
         error instanceof ClientConflictError ||
         error instanceof BudgetConflictError ||
-        error instanceof EventConflictError
+        error instanceof EventConflictError ||
+        error instanceof PackageConflictError
     ) {
         res.status(409).json({ message: error.message });
         return;

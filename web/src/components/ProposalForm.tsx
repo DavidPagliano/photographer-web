@@ -1,46 +1,36 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Alert,
   Box,
   Button,
   Card,
   CardContent,
-  Chip,
-  Divider,
   Grid,
   MenuItem,
-  Stack,
   TextField,
   Typography,
 } from '@mui/material';
 import SendOutlinedIcon from '@mui/icons-material/SendOutlined';
-import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
-import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
-import PersonOutlineIcon from '@mui/icons-material/PersonOutlineOutlined';
 import {
   BUDGET_RANGES,
   createInitialProposalForm,
   EVENT_TYPES,
+  type IEvent,
+  type IPackage,
   type IProposal,
   type ProposalFormInput,
-  type ProposalStatus,
 } from '../types';
+import { evaluatePackageAvailability } from '../services/packageService';
 
 interface ProposalFormProps {
-  proposals: IProposal[];
+  packages?: IPackage[];
+  events?: IEvent[];
   onSubmitProposal: (formData: ProposalFormInput) => IProposal;
 }
 
-const getStatusColor = (
-  status: ProposalStatus
-): 'success' | 'info' | 'warning' => {
-  if (status === 'Aprobado') return 'success';
-  if (status === 'En revisión') return 'info';
-  return 'warning';
-};
-
 const ProposalForm = ({
-  proposals = [],
+  packages = [],
+  events = [],
   onSubmitProposal,
 }: ProposalFormProps) => {
   const [formData, setFormData] = useState<ProposalFormInput>(
@@ -48,6 +38,34 @@ const ProposalForm = ({
   );
   const [submittedSuccess, setSubmittedSuccess] = useState<boolean>(false);
   const [formError, setFormError] = useState<string>('');
+
+  const availablePackageOptions = useMemo(() => {
+    const refDate =
+      formData.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(formData.eventDate)
+        ? formData.eventDate
+        : new Date().toISOString().slice(0, 10);
+
+    const activeFromStudio = packages
+      .filter(
+        (pkg) =>
+          evaluatePackageAvailability(pkg, events, refDate).isEffectivelyActive
+      )
+      .map(
+        (pkg) =>
+          `${pkg.name} ($${new Intl.NumberFormat('es-AR').format(pkg.basePrice)} ARS)`
+      );
+
+    if (activeFromStudio.length > 0) {
+      return [...activeFromStudio, 'A convenir / Personalizado'];
+    }
+    return BUDGET_RANGES;
+  }, [packages, events, formData.eventDate]);
+
+  const effectiveBudgetValue = availablePackageOptions.includes(
+    formData.estimatedBudget
+  )
+    ? formData.estimatedBudget
+    : availablePackageOptions[0] || '';
 
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -71,7 +89,10 @@ const ProposalForm = ({
       return;
     }
 
-    onSubmitProposal(formData);
+    onSubmitProposal({
+      ...formData,
+      estimatedBudget: effectiveBudgetValue,
+    });
     setFormData(createInitialProposalForm());
     setSubmittedSuccess(true);
     setTimeout(() => setSubmittedSuccess(false), 6000);
@@ -79,276 +100,183 @@ const ProposalForm = ({
 
   return (
     <Box id="presupuesto-section" sx={{ py: { xs: 6, md: 9 } }}>
-      <Grid container spacing={5} sx={{ alignItems: 'flex-start' }}>
-        {/* Columna Izquierda: Formulario de Solicitud de Presupuesto */}
-        <Grid size={{ xs: 12, md: 6 }}>
-          <Card sx={{ p: { xs: 1, sm: 2 } }}>
-            <CardContent>
+      <Box sx={{ maxWidth: 780, mx: 'auto' }}>
+        <Card sx={{ p: { xs: 1, sm: 3 } }}>
+          <CardContent>
+            <Box sx={{ textAlign: 'center', mb: 3.5 }}>
               <Typography variant="subtitle1" sx={{ mb: 1 }}>
                 Propuestas & Consultas
               </Typography>
               <Typography
                 variant="h2"
-                sx={{ fontSize: { xs: '2.3rem', md: '2.8rem' }, mb: 1 }}
+                sx={{ fontSize: { xs: '2.3rem', md: '2.9rem' }, mb: 1 }}
               >
                 Pedir Presupuesto
               </Typography>
-              <Typography variant="body2" sx={{ mb: 3 }}>
-                Cuéntame sobre tu evento o sesión ideal. Al enviarlo, tu solicitud
-                quedará registrada en el mural de presupuestos y en el panel de gestión.
+              <Typography variant="body2" sx={{ maxWidth: 560, mx: 'auto' }}>
+                Cuéntame sobre tu evento o sesión ideal. Recibiré tu solicitud y me
+                pondré en contacto contigo a la brevedad para enviarte una propuesta
+                personalizada.
               </Typography>
+            </Box>
 
-              {submittedSuccess && (
-                <Alert severity="success" sx={{ mb: 3 }}>
-                  ¡Tu solicitud de presupuesto fue guardada con éxito! Ya puedes verla
-                  reflejada en la lista pública y en el Dashboard privado.
-                </Alert>
-              )}
+            {submittedSuccess && (
+              <Alert severity="success" sx={{ mb: 3 }}>
+                ¡Gracias! Tu solicitud de presupuesto fue enviada con éxito. Pronto me
+                pondré en contacto contigo.
+              </Alert>
+            )}
 
-              {formError && (
-                <Alert severity="error" sx={{ mb: 3 }}>
-                  {formError}
-                </Alert>
-              )}
+            {formError && (
+              <Alert severity="error" sx={{ mb: 3 }}>
+                {formError}
+              </Alert>
+            )}
 
-              <Box component="form" onSubmit={handleSubmit} noValidate>
-                <Grid container spacing={2}>
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <TextField
-                      fullWidth
-                      required
-                      label="Tu Nombre Completo"
-                      name="clientName"
-                      value={formData.clientName}
-                      onChange={handleChange}
-                      placeholder="Ej: Valentina Morales"
-                      size="small"
-                    />
-                  </Grid>
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <TextField
-                      fullWidth
-                      required
-                      type="email"
-                      label="Correo Electrónico"
-                      name="clientEmail"
-                      value={formData.clientEmail}
-                      onChange={handleChange}
-                      placeholder="tu@email.com"
-                      size="small"
-                    />
-                  </Grid>
-
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <TextField
-                      fullWidth
-                      label="Teléfono / WhatsApp"
-                      name="clientPhone"
-                      value={formData.clientPhone}
-                      onChange={handleChange}
-                      placeholder="+54 9 11 ..."
-                      size="small"
-                    />
-                  </Grid>
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <TextField
-                      fullWidth
-                      type="date"
-                      label="Fecha Estimada"
-                      name="eventDate"
-                      value={formData.eventDate}
-                      onChange={handleChange}
-                      slotProps={{ inputLabel: { shrink: true } }}
-                      size="small"
-                    />
-                  </Grid>
-
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <TextField
-                      select
-                      fullWidth
-                      label="Tipo de Sesión / Evento"
-                      name="eventType"
-                      value={formData.eventType}
-                      onChange={handleChange}
-                      size="small"
-                    >
-                      {EVENT_TYPES.map((option) => (
-                        <MenuItem key={option} value={option}>
-                          {option}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  </Grid>
-
-                  <Grid size={{ xs: 12, sm: 6 }}>
-                    <TextField
-                      fullWidth
-                      label="Ciudad / Locación"
-                      name="location"
-                      value={formData.location}
-                      onChange={handleChange}
-                      placeholder="Ej: Palermo, CABA"
-                      size="small"
-                    />
-                  </Grid>
-
-                  <Grid size={{ xs: 12 }}>
-                    <TextField
-                      select
-                      fullWidth
-                      label="Paquete / Presupuesto Estimado"
-                      name="estimatedBudget"
-                      value={formData.estimatedBudget}
-                      onChange={handleChange}
-                      size="small"
-                    >
-                      {BUDGET_RANGES.map((range) => (
-                        <MenuItem key={range} value={range}>
-                          {range}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  </Grid>
-
-                  <Grid size={{ xs: 12 }}>
-                    <TextField
-                      fullWidth
-                      required
-                      multiline
-                      rows={3}
-                      label="Detalles de tu Propuesta o Consulta"
-                      name="message"
-                      value={formData.message}
-                      onChange={handleChange}
-                      placeholder="Cuéntame horarios aproximados, cantidad de invitados o ideas que tengas en mente..."
-                    />
-                  </Grid>
-
-                  <Grid size={{ xs: 12 }}>
-                    <Button
-                      type="submit"
-                      variant="contained"
-                      color="primary"
-                      fullWidth
-                      size="large"
-                      endIcon={<SendOutlinedIcon />}
-                    >
-                      Guardar y Enviar Presupuesto
-                    </Button>
-                  </Grid>
+            <Box component="form" onSubmit={handleSubmit} noValidate>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    fullWidth
+                    required
+                    label="Tu Nombre Completo"
+                    name="clientName"
+                    value={formData.clientName}
+                    onChange={handleChange}
+                    placeholder="Ej: Valentina Morales"
+                    size="small"
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
                 </Grid>
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    fullWidth
+                    required
+                    type="email"
+                    label="Correo Electrónico"
+                    name="clientEmail"
+                    value={formData.clientEmail}
+                    onChange={handleChange}
+                    placeholder="tu@email.com"
+                    size="small"
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
 
-        {/* Columna Derecha: Presupuestos Guardados (Vista Pública) */}
-        <Grid size={{ xs: 12, md: 6 }}>
-          <Box sx={{ mb: 2.5 }}>
-            <Typography variant="subtitle1" sx={{ mb: 0.5 }}>
-              Solicitudes Recientes
-            </Typography>
-            <Typography variant="h3" sx={{ fontSize: '2rem' }}>
-              Presupuestos Solicitados ({proposals.length})
-            </Typography>
-            <Typography variant="body2">
-              Aquí se muestran en tiempo real las consultas y presupuestos enviados
-              por los clientes junto con su estado actual de reserva.
-            </Typography>
-          </Box>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    fullWidth
+                    label="Teléfono / WhatsApp"
+                    name="clientPhone"
+                    value={formData.clientPhone}
+                    onChange={handleChange}
+                    placeholder="+54 9 11 ..."
+                    size="small"
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    fullWidth
+                    type="date"
+                    label="Fecha Estimada"
+                    name="eventDate"
+                    value={formData.eventDate}
+                    onChange={handleChange}
+                    slotProps={{ inputLabel: { shrink: true } }}
+                    size="small"
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
 
-          <Stack spacing={2} sx={{ maxHeight: 540, overflowY: 'auto', pr: 0.5 }}>
-            {proposals.map((item) => (
-              <Card
-                key={item.proposalId}
-                sx={{
-                  bgcolor: '#FFFFFF',
-                  border: '1px solid #EAE4DC',
-                }}
-              >
-                <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
-                  <Stack
-                    direction="row"
-                    sx={{
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      mb: 1,
-                    }}
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    select
+                    fullWidth
+                    label="Tipo de Sesión / Evento"
+                    name="eventType"
+                    value={formData.eventType}
+                    onChange={handleChange}
+                    size="small"
+                    sx={{ bgcolor: '#FFFFFF' }}
                   >
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                      <PersonOutlineIcon fontSize="small" color="action" />
-                      <Typography
-                        variant="h5"
-                        sx={{ color: 'text.primary', fontWeight: 600 }}
-                      >
-                        {item.clientName}
-                      </Typography>
-                    </Stack>
-                    <Chip
-                      label={item.status}
-                      color={getStatusColor(item.status)}
-                      size="small"
-                      sx={{ fontWeight: 600 }}
-                    />
-                  </Stack>
+                    {EVENT_TYPES.map((option) => (
+                      <MenuItem key={option} value={option}>
+                        {option}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
 
-                  <Stack
-                    direction={{ xs: 'column', sm: 'row' }}
-                    spacing={{ xs: 0.5, sm: 2 }}
-                    sx={{ mb: 1 }}
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    fullWidth
+                    label="Ciudad / Locación"
+                    name="location"
+                    value={formData.location}
+                    onChange={handleChange}
+                    placeholder="Ej: Palermo, CABA"
+                    size="small"
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
+
+                <Grid size={{ xs: 12 }}>
+                  <TextField
+                    select
+                    fullWidth
+                    label="Paquete / Presupuesto Estimado"
+                    name="estimatedBudget"
+                    value={effectiveBudgetValue}
+                    onChange={handleChange}
+                    size="small"
+                    sx={{ bgcolor: '#FFFFFF' }}
+                    helperText={
+                      packages.length > 0
+                        ? 'Se muestran solo los paquetes habilitados para la fecha seleccionada.'
+                        : undefined
+                    }
                   >
-                    <Chip
-                      label={item.eventType}
-                      size="small"
-                      variant="outlined"
-                      sx={{ alignSelf: 'flex-start', borderColor: '#D8C8B8' }}
-                    />
-                    {item.eventDate && (
-                      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                        <EventAvailableOutlinedIcon
-                          sx={{ fontSize: 16, color: 'text.secondary' }}
-                        />
-                        <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>
-                          {item.eventDate}
-                        </Typography>
-                      </Stack>
-                    )}
-                    {item.location && (
-                      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                        <PlaceOutlinedIcon
-                          sx={{ fontSize: 16, color: 'text.secondary' }}
-                        />
-                        <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>
-                          {item.location}
-                        </Typography>
-                      </Stack>
-                    )}
-                  </Stack>
+                    {availablePackageOptions.map((range) => (
+                      <MenuItem key={range} value={range}>
+                        {range}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
 
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      color: 'text.primary',
-                      fontWeight: 500,
-                      fontSize: '0.82rem',
-                      mb: 0.75,
-                    }}
+                <Grid size={{ xs: 12 }}>
+                  <TextField
+                    fullWidth
+                    required
+                    multiline
+                    rows={3}
+                    label="Detalles de tu Propuesta o Consulta"
+                    name="message"
+                    value={formData.message}
+                    onChange={handleChange}
+                    placeholder="Cuéntame horarios aproximados, cantidad de invitados o ideas que tengas en mente..."
+                    sx={{ bgcolor: '#FFFFFF' }}
+                  />
+                </Grid>
+
+                <Grid size={{ xs: 12 }}>
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    color="primary"
+                    fullWidth
+                    size="large"
+                    endIcon={<SendOutlinedIcon />}
                   >
-                    {item.estimatedBudget}
-                  </Typography>
-
-                  <Divider sx={{ my: 1 }} />
-
-                  <Typography variant="body2" sx={{ fontStyle: 'italic' }}>
-                    “{item.message}”
-                  </Typography>
-                </CardContent>
-              </Card>
-            ))}
-          </Stack>
-        </Grid>
-      </Grid>
+                    Enviar Solicitud de Presupuesto
+                  </Button>
+                </Grid>
+              </Grid>
+            </Box>
+          </CardContent>
+        </Card>
+      </Box>
     </Box>
   );
 };

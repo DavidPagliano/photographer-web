@@ -64,7 +64,7 @@ const ProjectsPage = ({
           mb: 5,
         }}
       >
-        <Container maxWidth="lg">
+        <Container maxWidth={false}>
           <Stack
             direction={{ xs: 'column', md: 'row' }}
             spacing={3}
@@ -112,7 +112,7 @@ const ProjectsPage = ({
         </Container>
       </Box>
 
-      <Container maxWidth="lg">
+      <Container maxWidth={false}>
         {/* Barra de Búsqueda y Acción de Presupuesto */}
         <Stack
           direction={{ xs: 'column', sm: 'row' }}

@@ -202,7 +202,7 @@ const ManageProjectsPage = ({
 
   return (
     <Box sx={{ pt: { xs: 4, md: 5 }, pb: 10 }}>
-      <Container maxWidth="lg">
+      <Container maxWidth={false}>
         {/* Barra superior con botón hacia la vista pública */}
         <Stack
           direction={{ xs: 'column', sm: 'row' }}

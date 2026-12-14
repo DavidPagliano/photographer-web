@@ -21,7 +21,13 @@ import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import firmaImg from '../assets/firma.jpeg';
 import ProjectCard from '../components/ProjectCard';
 import ProposalForm from '../components/ProposalForm';
-import type { IProject, IProposal, ProposalFormInput } from '../types';
+import type {
+  IEvent,
+  IPackage,
+  IProject,
+  IProposal,
+  ProposalFormInput,
+} from '../types';
 
 interface ServiceItem {
   icon: ReactNode;
@@ -52,14 +58,16 @@ const SERVICES: ServiceItem[] = [
 
 interface HomePageProps {
   projects: IProject[];
-  proposals: IProposal[];
+  packages: IPackage[];
+  events: IEvent[];
   onOpenGallery: (project: IProject, initialIndex?: number) => void;
   onSubmitProposal: (formData: ProposalFormInput) => IProposal;
 }
 
 const HomePage = ({
   projects,
-  proposals,
+  packages,
+  events,
   onOpenGallery,
   onSubmitProposal,
 }: HomePageProps) => {
@@ -84,7 +92,7 @@ const HomePage = ({
           overflow: 'hidden',
         }}
       >
-        <Container maxWidth="lg">
+        <Container maxWidth={false}>
           <Stack spacing={3} sx={{ alignItems: 'center', textAlign: 'center' }}>
             <Chip
               label="PORTAFOLIO FOTOGRÁFICO · FINE ART & EVENTOS"
@@ -162,7 +170,7 @@ const HomePage = ({
       </Box>
 
       {/* Sección de Especialidades */}
-      <Container maxWidth="lg" sx={{ py: { xs: 6, md: 8 } }}>
+      <Container maxWidth={false} sx={{ py: { xs: 6, md: 8 } }}>
         <Box sx={{ textAlign: 'center', mb: 5 }}>
           <Typography variant="subtitle1" sx={{ mb: 1 }}>
             Especialidades
@@ -209,7 +217,7 @@ const HomePage = ({
       <Divider />
 
       {/* Vista Previa de Proyectos Destacados */}
-      <Container maxWidth="lg" sx={{ py: { xs: 6, md: 9 } }}>
+      <Container maxWidth={false} sx={{ py: { xs: 6, md: 9 } }}>
         <Stack
           direction={{ xs: 'column', sm: 'row' }}
           spacing={2}
@@ -250,11 +258,12 @@ const HomePage = ({
 
       <Divider />
 
-      {/* Formulario Público de Pedir Presupuesto y Listado Público */}
+      {/* Formulario Público de Pedir Presupuesto */}
       <Box sx={{ bgcolor: '#FDFBF9' }}>
-        <Container maxWidth="lg">
+        <Container maxWidth={false}>
           <ProposalForm
-            proposals={proposals}
+            packages={packages}
+            events={events}
             onSubmitProposal={onSubmitProposal}
           />
         </Container>

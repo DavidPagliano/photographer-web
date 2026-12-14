@@ -6,8 +6,11 @@ import {
   Box,
   Button,
   Chip,
-  Collapse,
   Container,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Grid,
   IconButton,
   InputAdornment,
@@ -24,10 +27,12 @@ import CloseIcon from '@mui/icons-material/Close';
 import BudgetCard from '../components/BudgetCard';
 import type {
   IEvent,
+  IPackage,
   IProposal,
   ProposalFormInput,
   ProposalStatus,
 } from '../types';
+import { evaluatePackageAvailability } from '../services/packageService';
 
 const EVENT_TYPES: string[] = [
   'Boda / Casamiento',
@@ -48,6 +53,7 @@ const BUDGET_RANGES: string[] = [
 interface BudgetListPageProps {
   proposals: IProposal[];
   events: IEvent[];
+  packages?: IPackage[];
   onSubmitProposal: (formData: ProposalFormInput) => IProposal;
   onRemoveProposal: (proposalId: string) => void;
 }
@@ -66,6 +72,7 @@ const INITIAL_NEW_BUDGET: ProposalFormInput = {
 const BudgetListPage = ({
   proposals,
   events,
+  packages = [],
   onSubmitProposal,
   onRemoveProposal,
 }: BudgetListPageProps) => {
@@ -110,6 +117,33 @@ const BudgetListPage = ({
     }));
   };
 
+  const availablePackageOptions = useMemo(() => {
+    const refDate =
+      newBudgetForm.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(newBudgetForm.eventDate)
+        ? newBudgetForm.eventDate
+        : new Date().toISOString().slice(0, 10);
+
+    const activeLabels = packages
+      .filter(
+        (pkg) =>
+          evaluatePackageAvailability(pkg, events, refDate).isEffectivelyActive
+      )
+      .map(
+        (pkg) =>
+          `${pkg.name} ($${new Intl.NumberFormat('es-AR').format(pkg.basePrice)} ARS)`
+      );
+
+    return activeLabels.length > 0
+      ? [...activeLabels, 'A convenir / Personalizado']
+      : BUDGET_RANGES;
+  }, [packages, events, newBudgetForm.eventDate]);
+
+  const effectiveBudgetSelection = availablePackageOptions.includes(
+    newBudgetForm.estimatedBudget
+  )
+    ? newBudgetForm.estimatedBudget
+    : availablePackageOptions[0] || '';
+
   const handleCreateBudget = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (
@@ -120,7 +154,10 @@ const BudgetListPage = ({
       return;
     }
 
-    const created = onSubmitProposal(newBudgetForm);
+    const created = onSubmitProposal({
+      ...newBudgetForm,
+      estimatedBudget: effectiveBudgetSelection,
+    });
     setNewBudgetForm(INITIAL_NEW_BUDGET);
     setShowNewForm(false);
     setFormFeedback(
@@ -130,7 +167,7 @@ const BudgetListPage = ({
 
   return (
     <Box sx={{ pt: { xs: 4, md: 5 }, pb: 10 }}>
-      <Container maxWidth="lg">
+      <Container maxWidth={false}>
         {/* Barra de Filtros y Búsqueda */}
         <Stack
           direction={{ xs: 'column', md: 'row' }}
@@ -192,11 +229,9 @@ const BudgetListPage = ({
                 },
               }}
             />
-            <Tooltip
-              title={showNewForm ? 'Cerrar formulario' : 'Nuevo presupuesto'}
-            >
+            <Tooltip title="Nuevo presupuesto">
               <IconButton
-                onClick={() => setShowNewForm((prev) => !prev)}
+                onClick={() => setShowNewForm(true)}
                 aria-label="Nuevo presupuesto"
                 sx={{
                   bgcolor: 'primary.main',
@@ -208,7 +243,7 @@ const BudgetListPage = ({
                   '&:hover': { bgcolor: 'primary.dark' },
                 }}
               >
-                {showNewForm ? <CloseIcon /> : <AddIcon />}
+                <AddIcon />
               </IconButton>
             </Tooltip>
           </Stack>
@@ -223,147 +258,6 @@ const BudgetListPage = ({
             {formFeedback}
           </Alert>
         )}
-
-        {/* Formulario colapsable para crear un presupuesto manual desde la parte privada */}
-        <Collapse in={showNewForm}>
-          <Paper
-            elevation={0}
-            sx={{
-              p: { xs: 3, md: 4 },
-              mb: 4,
-              bgcolor: 'background.paper',
-              border: '1px solid #EAE4DC',
-              borderRadius: 2,
-            }}
-          >
-            <Typography variant="h3" sx={{ fontSize: '1.8rem', mb: 2 }}>
-              Registrar Nuevo Presupuesto
-            </Typography>
-            <Box component="form" onSubmit={handleCreateBudget}>
-              <Grid container spacing={2}>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <TextField
-                    label="Nombre del Cliente *"
-                    name="clientName"
-                    value={newBudgetForm.clientName}
-                    onChange={handleFormChange}
-                    size="small"
-                    fullWidth
-                    required
-                  />
-                </Grid>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <TextField
-                    label="Email *"
-                    name="clientEmail"
-                    type="email"
-                    value={newBudgetForm.clientEmail}
-                    onChange={handleFormChange}
-                    size="small"
-                    fullWidth
-                    required
-                  />
-                </Grid>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <TextField
-                    label="Teléfono"
-                    name="clientPhone"
-                    value={newBudgetForm.clientPhone}
-                    onChange={handleFormChange}
-                    size="small"
-                    fullWidth
-                  />
-                </Grid>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <TextField
-                    select
-                    label="Tipo de Evento"
-                    name="eventType"
-                    value={newBudgetForm.eventType}
-                    onChange={handleFormChange}
-                    size="small"
-                    fullWidth
-                  >
-                    {EVENT_TYPES.map((type) => (
-                      <MenuItem key={type} value={type}>
-                        {type}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Grid>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <TextField
-                    label="Fecha Estimada"
-                    name="eventDate"
-                    type="date"
-                    value={newBudgetForm.eventDate}
-                    onChange={handleFormChange}
-                    size="small"
-                    fullWidth
-                    slotProps={{ inputLabel: { shrink: true } }}
-                  />
-                </Grid>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <TextField
-                    label="Lugar / Salón"
-                    name="location"
-                    value={newBudgetForm.location}
-                    onChange={handleFormChange}
-                    placeholder="Ej: Estancia Villa María, Pilar"
-                    size="small"
-                    fullWidth
-                  />
-                </Grid>
-                <Grid size={{ xs: 12, sm: 6 }}>
-                  <TextField
-                    select
-                    label="Paquete / Presupuesto Estimado"
-                    name="estimatedBudget"
-                    value={newBudgetForm.estimatedBudget}
-                    onChange={handleFormChange}
-                    size="small"
-                    fullWidth
-                  >
-                    {BUDGET_RANGES.map((range) => (
-                      <MenuItem key={range} value={range}>
-                        {range}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Grid>
-                <Grid size={{ xs: 12, sm: 6 }}>
-                  <TextField
-                    label="Notas / Detalles del Presupuesto *"
-                    name="message"
-                    value={newBudgetForm.message}
-                    onChange={handleFormChange}
-                    size="small"
-                    fullWidth
-                    required
-                  />
-                </Grid>
-                <Grid size={{ xs: 12 }}>
-                  <Stack
-                    direction="row"
-                    spacing={1.5}
-                    sx={{ justifyContent: 'flex-end' }}
-                  >
-                    <Button
-                      variant="outlined"
-                      onClick={() => setShowNewForm(false)}
-                    >
-                      Cancelar
-                    </Button>
-                    <Button type="submit" variant="contained" color="primary">
-                      Guardar Presupuesto
-                    </Button>
-                  </Stack>
-                </Grid>
-              </Grid>
-            </Box>
-          </Paper>
-        </Collapse>
-
 
         {/* Grilla de Cards de Presupuestos */}
         {filteredProposals.length === 0 ? (
@@ -406,6 +300,169 @@ const BudgetListPage = ({
           </Grid>
         )}
       </Container>
+
+      {/* Modal para Crear Nuevo Presupuesto */}
+      <Dialog
+        open={showNewForm}
+        onClose={() => setShowNewForm(false)}
+        maxWidth="md"
+        fullWidth
+        slotProps={{
+          paper: {
+            sx: { bgcolor: 'background.paper', borderRadius: 2 },
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            pb: 1,
+          }}
+        >
+          <Typography variant="h3" sx={{ fontSize: '1.8rem' }}>
+            Nuevo Presupuesto
+          </Typography>
+          <IconButton
+            size="small"
+            onClick={() => setShowNewForm(false)}
+            aria-label="Cerrar"
+          >
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
+
+        <Box component="form" onSubmit={handleCreateBudget}>
+          <DialogContent dividers>
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <TextField
+                  label="Nombre del Cliente *"
+                  name="clientName"
+                  value={newBudgetForm.clientName}
+                  onChange={handleFormChange}
+                  size="small"
+                  fullWidth
+                  required
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <TextField
+                  label="Email *"
+                  name="clientEmail"
+                  type="email"
+                  value={newBudgetForm.clientEmail}
+                  onChange={handleFormChange}
+                  size="small"
+                  fullWidth
+                  required
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <TextField
+                  label="Teléfono"
+                  name="clientPhone"
+                  value={newBudgetForm.clientPhone}
+                  onChange={handleFormChange}
+                  size="small"
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <TextField
+                  select
+                  label="Tipo de Evento"
+                  name="eventType"
+                  value={newBudgetForm.eventType}
+                  onChange={handleFormChange}
+                  size="small"
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                >
+                  {EVENT_TYPES.map((type) => (
+                    <MenuItem key={type} value={type}>
+                      {type}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <TextField
+                  label="Fecha Estimada"
+                  name="eventDate"
+                  type="date"
+                  value={newBudgetForm.eventDate}
+                  onChange={handleFormChange}
+                  size="small"
+                  fullWidth
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <TextField
+                  label="Lugar / Salón"
+                  name="location"
+                  value={newBudgetForm.location}
+                  onChange={handleFormChange}
+                  placeholder="Ej: Estancia Villa María, Pilar"
+                  size="small"
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12 }}>
+                <TextField
+                  select
+                  label="Paquete / Presupuesto Estimado"
+                  name="estimatedBudget"
+                  value={effectiveBudgetSelection}
+                  onChange={handleFormChange}
+                  size="small"
+                  fullWidth
+                  sx={{ bgcolor: '#FFFFFF' }}
+                >
+                  {availablePackageOptions.map((range) => (
+                    <MenuItem key={range} value={range}>
+                      {range}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12 }}>
+                <TextField
+                  label="Notas / Detalles del Presupuesto *"
+                  name="message"
+                  value={newBudgetForm.message}
+                  onChange={handleFormChange}
+                  multiline
+                  rows={3}
+                  size="small"
+                  fullWidth
+                  required
+                  sx={{ bgcolor: '#FFFFFF' }}
+                />
+              </Grid>
+            </Grid>
+          </DialogContent>
+
+          <DialogActions sx={{ px: 3, py: 2 }}>
+            <Button
+              variant="outlined"
+              onClick={() => setShowNewForm(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" variant="contained" color="primary">
+              Guardar Presupuesto
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
     </Box>
   );
 };

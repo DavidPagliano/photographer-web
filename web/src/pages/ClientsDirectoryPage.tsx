@@ -78,7 +78,7 @@ const ClientsDirectoryPage = ({ clients }: ClientsDirectoryPageProps) => {
 
   return (
     <Box sx={{ pt: { xs: 4, md: 5 }, pb: 10 }}>
-      <Container maxWidth="lg">
+      <Container maxWidth={false}>
         {/* Buscador por Cliente o Evento y Filtros */}
         <Paper
           elevation={0}

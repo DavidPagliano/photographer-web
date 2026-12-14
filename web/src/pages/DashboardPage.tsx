@@ -61,7 +61,7 @@ const DashboardPage = ({
 
   return (
     <Box sx={{ pt: { xs: 4, md: 5 }, pb: 10 }}>
-      <Container maxWidth="lg">
+      <Container maxWidth={false}>
         {/* Tarjetas de Conteo (KPIs) */}
         <Grid container spacing={3} sx={{ mb: 5 }}>
           <Grid size={{ xs: 12, sm: 6, md: 3 }}>
@@ -160,7 +160,7 @@ const DashboardPage = ({
 
           <Grid size={{ xs: 12, sm: 6, md: 3 }}>
             <Card
-              onClick={() => navigate('/private/processes')}
+              onClick={() => navigate('/private/calendar')}
               sx={{
                 height: '100%',
                 cursor: 'pointer',
@@ -187,7 +187,7 @@ const DashboardPage = ({
                       {eventsCount}
                     </Typography>
                     <Typography variant="body2" sx={{ color: 'primary.dark' }}>
-                      Paquetes y entregas →
+                      Ver en calendario →
                     </Typography>
                   </Box>
                   <Avatar

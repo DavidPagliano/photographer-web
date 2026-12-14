@@ -175,6 +175,19 @@ const theme = createTheme({
         },
       },
     },
+    // Contenedor ancho completo con margen lateral limpio de 10px
+    MuiContainer: {
+      defaultProps: {
+        maxWidth: false,
+      },
+      styleOverrides: {
+        root: {
+          maxWidth: '100% !important',
+          paddingLeft: '10px !important',
+          paddingRight: '10px !important',
+        },
+      },
+    },
   },
 });
 

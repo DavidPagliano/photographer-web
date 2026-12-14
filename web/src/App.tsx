@@ -4,6 +4,7 @@ import { Box, CssBaseline, ThemeProvider } from '@mui/material';
 import theme from './config/theme';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import PrivateSidebarLayout from './components/PrivateSidebarLayout';
 import ProjectGalleryModal from './components/ProjectGalleryModal';
 import HomePage from './pages/HomePage';
 import ProjectsPage from './pages/ProjectsPage';
@@ -12,8 +13,11 @@ import BudgetListPage from './pages/BudgetListPage';
 import BudgetProcessDetailPage from './pages/BudgetProcessDetailPage';
 import ClientsDirectoryPage from './pages/ClientsDirectoryPage';
 import ManageProjectsPage from './pages/ManageProjectsPage';
+import PackagesPage from './pages/PackagesPage';
+import CalendarPage from './pages/CalendarPage';
 import { useProjects } from './hooks/useProjects';
 import { useProposals } from './hooks/useProposals';
+import { usePackages } from './hooks/usePackages';
 import type { IProject } from './types';
 
 interface GalleryModalState {
@@ -22,9 +26,24 @@ interface GalleryModalState {
   initialIndex: number;
 }
 
-const PublicRouteLayout = () => <Outlet />;
+const PublicRouteLayout = () => (
+  <Box
+    sx={{
+      minHeight: '100svh',
+      display: 'flex',
+      flexDirection: 'column',
+      bgcolor: 'background.default',
+    }}
+  >
+    <Navbar />
+    <Box component="main" sx={{ flexGrow: 1 }}>
+      <Outlet />
+    </Box>
+    <Footer />
+  </Box>
+);
 
-const PrivateRouteLayout = () => <Outlet />;
+const PrivateRouteLayout = () => <PrivateSidebarLayout />;
 
 function App() {
   const [galleryModal, setGalleryModal] = useState<GalleryModalState>({
@@ -62,6 +81,15 @@ function App() {
     saveEventDelivery,
   } = useProposals();
 
+  const {
+    packages,
+    addPackage,
+    editPackage,
+    togglePackage,
+    addHistoryNote,
+    removePackage,
+  } = usePackages(events);
+
   const handleOpenGallery = (project: IProject, initialIndex = 0) => {
     setGalleryModal({
       open: true,
@@ -78,26 +106,16 @@ function App() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <BrowserRouter>
-        <Box
-          sx={{
-            minHeight: '100svh',
-            display: 'flex',
-            flexDirection: 'column',
-            bgcolor: 'background.default',
-          }}
-        >
-          <Navbar />
-
-          <Box component="main" sx={{ flexGrow: 1 }}>
-            <Routes>
-              {/* ==================== RUTAS PÚBLICAS ==================== */}
-              <Route element={<PublicRouteLayout />}>
+        <Routes>
+          {/* ==================== RUTAS PÚBLICAS ==================== */}
+          <Route element={<PublicRouteLayout />}>
                 <Route
                   path="/"
                   element={
                     <HomePage
                       projects={projects}
-                      proposals={proposals}
+                      packages={packages}
+                      events={events}
                       onOpenGallery={handleOpenGallery}
                       onSubmitProposal={submitProposal}
                     />
@@ -158,11 +176,32 @@ function App() {
                   element={<ClientsDirectoryPage clients={clients} />}
                 />
                 <Route
+                  path="calendar"
+                  element={
+                    <CalendarPage events={events} proposals={proposals} />
+                  }
+                />
+                <Route
+                  path="packages"
+                  element={
+                    <PackagesPage
+                      packages={packages}
+                      events={events}
+                      onAddPackage={addPackage}
+                      onEditPackage={editPackage}
+                      onTogglePackage={togglePackage}
+                      onAddHistoryNote={addHistoryNote}
+                      onRemovePackage={removePackage}
+                    />
+                  }
+                />
+                <Route
                   path="processes"
                   element={
                     <BudgetListPage
                       proposals={proposals}
                       events={events}
+                      packages={packages}
                       onSubmitProposal={submitProposal}
                       onRemoveProposal={removeProposal}
                     />
@@ -174,6 +213,7 @@ function App() {
                     <BudgetProcessDetailPage
                       proposals={proposals}
                       events={events}
+                      packages={packages}
                       onUpdateProposal={updateProposal}
                       onRemoveProposal={removeProposal}
                       onAdvanceToEvent={advanceToEvent}
@@ -188,22 +228,18 @@ function App() {
                 />
               </Route>
 
-              {/* Redirección por defecto */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Box>
+          {/* Redirección por defecto */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
 
-          <Footer />
-
-          {/* Modal de Galería de Fotos para la Parte Pública */}
-          <ProjectGalleryModal
-            key={`${galleryModal.project?.projectId || 'empty'}-${galleryModal.initialIndex}`}
-            open={galleryModal.open}
-            project={galleryModal.project}
-            initialIndex={galleryModal.initialIndex}
-            onClose={handleCloseGallery}
-          />
-        </Box>
+        {/* Modal de Galería de Fotos para la Parte Pública */}
+        <ProjectGalleryModal
+          key={`${galleryModal.project?.projectId || 'empty'}-${galleryModal.initialIndex}`}
+          open={galleryModal.open}
+          project={galleryModal.project}
+          initialIndex={galleryModal.initialIndex}
+          onClose={handleCloseGallery}
+        />
       </BrowserRouter>
     </ThemeProvider>
   );
